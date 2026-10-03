@@ -31,7 +31,7 @@ import {
 
 type AttendanceStatus = 'Present' | 'Late' | 'Absent'
 
-type Record = {
+type AttendanceRow = {
   name: string
   initials: string
   color: string
@@ -43,7 +43,7 @@ type Record = {
   status: AttendanceStatus
 }
 
-const records: Record[] = [
+const records: AttendanceRow[] = [
   { name: 'Ama Mensah', initials: 'AM', color: 'bg-amber-100 text-amber-700', ugr: 'UGR/21/0412', course: 'CS 301 · Data Structures', date: 'Oct 04, 2026', time: '09:02 AM', verification: 'Verified', status: 'Present' },
   { name: 'Kwame Asante', initials: 'KA', color: 'bg-blue-100 text-blue-700', ugr: 'UGR/22/1184', course: 'CS 301 · Data Structures', date: 'Oct 04, 2026', time: '09:04 AM', verification: 'Verified', status: 'Present' },
   { name: 'Esi Boateng', initials: 'EB', color: 'bg-rose-100 text-rose-700', ugr: 'UGR/21/0877', course: 'CS 301 · Data Structures', date: 'Oct 04, 2026', time: '09:17 AM', verification: 'Verified', status: 'Late' },

@@ -1,0 +1,4 @@
+import { AttendanceSession, connectDb } from '@/lib/models'
+import { createSessionSchema, error, json, lecturerId, requireDb } from '@/lib/attendance-api'
+export async function POST(request: Request) { const unavailable = await requireDb(); if (unavailable) return unavailable; const body = await request.json(); const parsed = createSessionSchema.safeParse(body); if (!parsed.success) return error(parsed.error.issues[0]?.message ?? 'Invalid request'); if (lecturerId(request) && lecturerId(request) !== parsed.data.lecturerId) return error('Unauthorized', 403); const session = await AttendanceSession.create(parsed.data); return json({ session }, 201) }
+export async function GET() { const unavailable = await requireDb(); if (unavailable) return unavailable; return json({ sessions: await AttendanceSession.find({ status: 'OPEN' }).sort({ startsAt: 1 }).limit(50).lean() }) }

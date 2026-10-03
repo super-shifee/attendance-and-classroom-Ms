@@ -1,0 +1,2 @@
+import { submitAttendance, submitSchema, error, requireDb } from '@/lib/attendance-api'
+export async function POST(request: Request) { const unavailable = await requireDb(); if (unavailable) return unavailable; const parsed = submitSchema.safeParse(await request.json()); if (!parsed.success) return error(parsed.error.issues[0]?.message ?? 'Invalid attendance request'); try { return await submitAttendance(parsed.data, request) } catch { return error('Unable to record attendance', 500) } }
