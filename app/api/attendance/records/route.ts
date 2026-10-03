@@ -1,0 +1,3 @@
+import { AttendanceRecord } from '@/lib/models'
+import { error, json, requireDb } from '@/lib/attendance-api'
+export async function GET(request: Request) { const unavailable = await requireDb(); if (unavailable) return unavailable; const url = new URL(request.url); const limit = Math.min(Number(url.searchParams.get('limit') ?? 100), 500); const records = await AttendanceRecord.find({ ...(url.searchParams.get('sessionId') ? { sessionId: url.searchParams.get('sessionId') } : {}), ...(url.searchParams.get('courseId') ? { courseId: url.searchParams.get('courseId') } : {}) }).sort({ checkInTime: -1 }).limit(limit).lean(); return json({ records }) }
