@@ -9,7 +9,13 @@ export const hashToken = (token: string) => createHash('sha256').update(token).d
 export const distanceMeters = (aLat: number, aLng: number, bLat: number, bLng: number) => { const r = 6371000; const p = Math.PI / 180; const a = 0.5 - Math.cos((bLat-aLat)*p)/2 + Math.cos(aLat*p)*Math.cos(bLat*p)*(1-Math.cos((bLng-aLng)*p))/2; return 2*r*Math.asin(Math.sqrt(a)) }
 export const sessionIdSchema = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid identifier')
 export async function requireDb() { try { await connectDb(); return null } catch { return error('Database connection is unavailable. Configure MONGODB_URI.', 503) } }
-export function lecturerId(request: Request) { return request.headers.get('x-lecturer-id') }
+export function lecturerId(request: Request) {
+  const headerId = request.headers.get('x-lecturer-id') ?? request.headers.get('x-user-id')
+  if (headerId) return headerId
+  const cookie = request.headers.get('cookie') ?? ''
+  const match = cookie.match(/(?:^|;\\s*)lecturerId=([^;]+)/)
+  return match ? decodeURIComponent(match[1]) : null
+}
 
 export async function createQr(session: any) { const token = randomBytes(32).toString('base64url'); await QrToken.create({ tokenHash: hashToken(token), sessionId: session._id, courseId: session.courseId, lecturerId: session.lecturerId, classroomId: session.classroomId, expiresAt: session.expiresAt }); return token }
 
