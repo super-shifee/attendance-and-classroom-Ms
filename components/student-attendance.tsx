@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import QrScanner from 'qr-scanner'
 import { Camera, CheckCircle2, MapPin, QrCode, ShieldCheck, UserRound, XCircle } from 'lucide-react'
 
@@ -9,8 +10,10 @@ type Session = { sessionId: string; course?: { name?: string; code?: string }; c
 type RecordData = { studentFullName: string; ugr: string; course: string; classroom: string; checkInTime: string; status: string }
 
 export default function StudentAttendance() {
+  const searchParams = useSearchParams()
+  const deepLinkToken = searchParams.get('token') || ''
   const [step, setStep] = useState<Step>('scan')
-  const [token, setToken] = useState('')
+  const [token, setToken] = useState(deepLinkToken)
   const [session, setSession] = useState<Session | null>(null)
   const [studentId, setStudentId] = useState('')
   const [ugr, setUgr] = useState('')
@@ -28,6 +31,11 @@ export default function StudentAttendance() {
     setError(''); setBusy(true)
     try { const response = await fetch('/api/attendance/validate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }); const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Invalid QR Code'); setSession(data); setStep('identity') } catch (e) { setError(e instanceof Error ? e.message : 'Invalid QR Code') } finally { setBusy(false) }
   }
+
+  useEffect(() => {
+    if (!deepLinkToken || step !== 'scan') return
+    validateQr()
+  }, [deepLinkToken])
 
   async function verifyUgr() {
     setError(''); setBusy(true)

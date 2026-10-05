@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useMemo, useState } from 'react'
+import { QRCodeCanvas } from 'qrcode.react'
 import { Activity, Bell, BookOpen, CalendarDays, CheckCircle2, ClipboardCheck, FileBarChart, Grid2X2, LayoutDashboard, Menu, Plus, QrCode, Search, ShieldCheck, Users, X } from 'lucide-react'
 
 const nav = [
@@ -39,4 +40,33 @@ function Heading({ eyebrow, title, subtitle, action }: any) { return <div classN
 function Card({ title, children, className='' }: any) { return <section className={`rounded-2xl border border-[#e8e9f1] bg-white p-5 sm:p-6 ${className}`}><h3 className="mb-5 text-sm font-bold">{title}</h3>{children}</section> }
 function Toolbar({ query, setQuery }: any) { return <div className="mb-5 flex flex-wrap gap-2"><div className="flex items-center rounded-lg border px-3"><Search size={15} className="text-[#aaaab8]"/><input value={query} onChange={(e)=>setQuery(e.target.value)} placeholder="Search records" className="w-48 bg-transparent px-2 py-2 text-xs outline-none"/></div><select className="rounded-lg border px-3 py-2 text-xs"><option>All courses</option><option>CS 301</option><option>CS 405</option></select><select className="rounded-lg border px-3 py-2 text-xs"><option>All statuses</option><option>Present</option><option>Late</option><option>Absent</option></select></div> }
 function DataTable({ rows }: { rows: string[][] }) { return <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-xs"><thead><tr className="border-b text-[10px] uppercase tracking-wider text-[#999baa]"><th className="px-3 py-3">Student</th><th className="px-3 py-3">Course</th><th className="px-3 py-3">Date</th><th className="px-3 py-3">Time</th><th className="px-3 py-3">QR</th><th className="px-3 py-3">Face</th><th className="px-3 py-3">Status</th></tr></thead><tbody>{rows.map((r)=><tr className="border-b last:border-0" key={`${r[1]}-${r[3]}`}><td className="px-3 py-4"><b>{r[0]}</b><span className="mt-1 block text-[10px] text-[#999baa]">{r[1]}</span></td><td className="px-3 py-4">{r[2]}</td><td className="px-3 py-4">{r[3] !== '—' ? new Date(r[3]).toLocaleDateString() : '—'}</td><td className="px-3 py-4">{r[3] !== '—' ? new Date(r[3]).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}</td><td className="px-3 py-4 font-bold text-[#269b77]">{r[5] === 'VERIFIED' ? 'Verified' : 'Failed'}</td><td className="px-3 py-4 font-bold text-[#269b77]">{r[6] === 'VERIFIED' ? 'Verified' : 'Failed'}</td><td className="px-3 py-4"><span className="rounded-md bg-[#e8f8f2] px-2 py-1 font-bold text-[#269b77]">{r[4]}</span></td></tr>)}</tbody></table></div> }
-function QrDialog({ close }: { close: ()=>void }) { return <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-5"><div className="w-full max-w-md rounded-3xl bg-white p-6"><div className="flex justify-between"><div><p className="text-xs font-bold uppercase text-[#5046e5]">Secure session</p><h2 className="mt-1 text-xl font-bold">Generate dynamic QR</h2></div><button onClick={close} aria-label="Close dialog"><X/></button></div><div className="my-6 flex justify-center rounded-2xl bg-[#f7f7fc] p-8"><QrCode size={150} strokeWidth={1}/></div><div className="rounded-xl border p-4 text-xs"><p className="flex justify-between"><span>Course</span><b>CS 301 · Data Structures</b></p><p className="mt-3 flex justify-between"><span>Status</span><b className="text-[#269b77]">ACTIVE</b></p></div><div className="mt-5 flex gap-2"><button onClick={close} className="flex-1 rounded-xl border py-3 text-xs font-bold">Close</button><button onClick={close} className="flex-1 rounded-xl bg-[#5046e5] py-3 text-xs font-bold text-white">Start session</button></div></div></div> }
+function QrDialog({ close }: { close: () => void }) {
+  const [payload, setPayload] = useState('')
+  const [expiresAt, setExpiresAt] = useState<Date | null>(null)
+  const [busy, setBusy] = useState(true)
+  const [message, setMessage] = useState('')
+  const [remaining, setRemaining] = useState('')
+
+  useEffect(() => {
+    let active = true
+    const createQr = async () => {
+      try {
+        const sessionsResponse = await fetch('/api/attendance/sessions', { cache: 'no-store' })
+        const sessionsData = await sessionsResponse.json()
+        const session = sessionsData.sessions?.[0]
+        if (!sessionsResponse.ok || !session?._id) throw new Error(sessionsData.error || 'No open attendance session is available')
+        const response = await fetch('/api/attendance/qr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: session._id }) })
+        const data = await response.json()
+        if (!response.ok) throw new Error(data.error || 'Unable to create attendance QR')
+        const expiry = new Date(data.expiresAt)
+        if (active) { setExpiresAt(expiry); setPayload(`${window.location.origin}/attendance/scan?sessionId=${data.sessionId}&token=${encodeURIComponent(data.token)}`) }
+      } catch (error) { if (active) setMessage(error instanceof Error ? error.message : 'Unable to create attendance QR') } finally { if (active) setBusy(false) }
+    }
+    createQr()
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => { if (!expiresAt) return; const update = () => { const ms = Math.max(0, expiresAt.getTime() - Date.now()); setRemaining(`${String(Math.floor(ms / 60000)).padStart(2, '0')}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`) }; update(); const timer = window.setInterval(update, 1000); return () => window.clearInterval(timer) }, [expiresAt])
+
+  return <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-5"><div role="dialog" aria-modal="true" aria-labelledby="qr-title" className="w-full max-w-md rounded-3xl bg-white p-6"><div className="flex justify-between"><div><p className="text-xs font-bold uppercase text-[#5046e5]">Secure session</p><h2 id="qr-title" className="mt-1 text-xl font-bold">Generate dynamic QR</h2></div><button onClick={close} aria-label="Close dialog"><X/></button></div><div className="my-6 flex min-h-[336px] items-center justify-center rounded-2xl bg-[#f7f7fc] p-8">{busy ? <p className="text-sm text-[#77798b]">Creating secure session...</p> : message ? <p role="alert" className="max-w-xs text-center text-sm text-[#b42318]">{message}</p> : <QRCodeCanvas value={payload} size={288} level="H" includeMargin bgColor="#ffffff" fgColor="#000000" aria-label="Scannable attendance QR code" />}</div><div className="rounded-xl border p-4 text-xs"><p className="flex justify-between gap-4"><span>Course</span><b>CS 301 · Data Structures</b></p><p className="mt-3 flex justify-between"><span>Status</span><b className="text-[#269b77]">{expiresAt && remaining !== '00:00' ? 'ACTIVE' : 'EXPIRED'}</b></p>{expiresAt && <p className="mt-3 flex justify-between"><span>Expires in</span><b>{remaining}</b></p>}</div><div className="mt-5 flex gap-2"><button onClick={close} className="flex-1 rounded-xl border py-3 text-xs font-bold">Close</button><button onClick={() => window.location.reload()} className="flex-1 rounded-xl bg-[#5046e5] py-3 text-xs font-bold text-white">Regenerate QR</button></div></div></div>
+}
