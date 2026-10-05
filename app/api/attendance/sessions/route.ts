@@ -4,26 +4,24 @@ import { createSessionSchema, error, json, lecturerId, requireDb } from '@/lib/a
 export async function POST(request: Request) {
   const unavailable = await requireDb()
   if (unavailable) return unavailable
-  const body = await request.json().catch(() => ({}))
-  let input = body
-  if (!body.courseId || !body.lecturerId || !body.classroomId) {
-    const ownerId = lecturerId(request)
-    const lecturer = ownerId ? await Lecturer.findById(ownerId).lean() : await Lecturer.findOne().sort({ createdAt: 1 }).lean()
-    const course = lecturer ? await Course.findOne({ lecturerId: lecturer._id }).sort({ createdAt: 1 }).lean() : await Course.findOne().sort({ createdAt: 1 }).lean()
-    const classroom = await Classroom.findOne().sort({ createdAt: 1 }).lean()
-    if (!lecturer || !course || !classroom) return error('A lecturer, course, and classroom are required before creating a session', 409)
-    const now = new Date()
-    input = { courseId: String(course._id), lecturerId: String(lecturer._id), classroomId: String(classroom._id), startsAt: now.toISOString(), endsAt: new Date(now.getTime() + 10 * 60 * 1000).toISOString(), expiresAt: new Date(now.getTime() + 10 * 60 * 1000).toISOString(), gracePeriodMinutes: 10 }
-  }
-  const parsed = createSessionSchema.safeParse(input)
-  if (!parsed.success) return error(parsed.error.issues[0]?.message ?? 'Invalid request')
   const ownerId = lecturerId(request)
-  if (ownerId && ownerId !== parsed.data.lecturerId) return error('Unauthorized', 403)
+  if (!ownerId) return error('Authentication required', 401)
+  const lecturer = await Lecturer.findById(ownerId).lean()
+  if (!lecturer) return error('Authenticated user is not a lecturer', 403)
+  const body = await request.json().catch(() => ({}))
+  const durationMinutes = Number(body.durationMinutes ?? 10)
+  if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 180) return error('Session duration must be between 1 and 180 minutes')
+  const courseId = String(body.courseId ?? '')
+  const classroomId = String(body.classroomId ?? '')
+  if (!courseId || !classroomId) return error('Course and classroom are required')
+  const [course, classroom] = await Promise.all([Course.findOne({ _id: courseId, lecturerId: ownerId }).lean(), Classroom.findById(classroomId).lean()])
+  if (!course) return error('Selected course is not assigned to this lecturer', 403)
+  if (!classroom) return error('Selected classroom is invalid', 400)
   const now = new Date()
-  const expiresAt = new Date(now.getTime() + 10 * 60 * 1000)
-  const existing = await AttendanceSession.findOne({ lecturerId: parsed.data.lecturerId, courseId: parsed.data.courseId, status: 'ACTIVE', expiresAt: { $gt: now } }).lean()
+  const expiresAt = new Date(now.getTime() + durationMinutes * 60 * 1000)
+  const existing = await AttendanceSession.findOne({ lecturerId: ownerId, status: 'ACTIVE', expiresAt: { $gt: now } }).lean()
   if (existing) return json({ session: existing, alreadyActive: true })
-  const session = await AttendanceSession.create({ ...parsed.data, startsAt: now, expiresAt, endsAt: expiresAt, status: 'ACTIVE' })
+  const session = await AttendanceSession.create({ courseId: course._id, lecturerId: ownerId, classroomId: classroom._id, startsAt: now, expiresAt, endsAt: expiresAt, gracePeriodMinutes: 10, status: 'ACTIVE' })
   return json({ session: { ...session.toObject(), _id: String(session._id) }, alreadyActive: false }, 201)
 }
 
@@ -37,5 +35,7 @@ export async function GET(request: Request) {
   const query: Record<string, unknown> = { status: 'ACTIVE', expiresAt: { $gt: now } }
   if (ownerId) query.lecturerId = ownerId
   const sessions = await AttendanceSession.find(query).sort({ startsAt: 1 }).limit(50).lean()
-  return json({ sessions })
+  const lecturer = ownerId ? await Lecturer.findById(ownerId).lean() : null
+  const [courses, classrooms] = ownerId ? await Promise.all([Course.find({ lecturerId: ownerId }).sort({ code: 1 }).lean(), Classroom.find({ campus: lecturer?.campus }).sort({ name: 1 }).lean()]) : [[], []]
+  return json({ sessions, lecturer: lecturer ? { id: String(lecturer._id), name: lecturer.fullName } : null, courses, classrooms })
 }
