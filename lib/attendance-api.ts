@@ -14,13 +14,13 @@ export function lecturerId(request: Request) { return request.headers.get('x-lec
 export async function createQr(session: any) { const token = randomBytes(32).toString('base64url'); await QrToken.create({ tokenHash: hashToken(token), sessionId: session._id, courseId: session.courseId, lecturerId: session.lecturerId, classroomId: session.classroomId, expiresAt: session.expiresAt }); return token }
 
 export const createSessionSchema = z.object({ courseId: sessionIdSchema, lecturerId: sessionIdSchema, classroomId: sessionIdSchema, startsAt: z.coerce.date(), endsAt: z.coerce.date(), expiresAt: z.coerce.date(), gracePeriodMinutes: z.number().int().min(0).max(60).default(10) }).refine(v => v.endsAt > v.startsAt && v.expiresAt <= v.endsAt, { message: 'Session times are invalid' })
-export const submitSchema = z.object({ token: z.string().min(20), studentId: sessionIdSchema, latitude: z.number().finite(), longitude: z.number().finite(), deviceInfo: z.string().max(300).optional(), faceVerificationStatus: z.enum(['VERIFIED','NOT_VERIFIED','PENDING']).default('NOT_VERIFIED') })
+export const submitSchema = z.object({ token: z.string().min(20), studentId: z.string().min(2).max(80), latitude: z.number().finite(), longitude: z.number().finite(), deviceInfo: z.string().max(300).optional(), faceVerificationStatus: z.enum(['VERIFIED','NOT_VERIFIED','PENDING']).default('NOT_VERIFIED') })
 
 export async function submitAttendance(input: z.infer<typeof submitSchema>, request: Request) {
   const qr = await QrToken.findOne({ tokenHash: hashToken(input.token), revokedAt: null }).lean(); if (!qr) return error('Invalid QR token', 401)
   const now = new Date(); if (qr.expiresAt <= now || qr.usedAt) return error('QR token expired or already used', 410)
   const session = await AttendanceSession.findOne({ _id: qr.sessionId, status: 'OPEN' }).lean(); if (!session || now < session.startsAt || now > session.endsAt) return error('Attendance session is closed or unavailable', 410)
-  const [student, course, lecturer, classroom] = await Promise.all([Student.findById(input.studentId).lean(), Course.findById(qr.courseId).lean(), Lecturer.findById(qr.lecturerId).lean(), Classroom.findById(qr.classroomId).lean()])
+  const [student, course, lecturer, classroom] = await Promise.all([Student.findOne({ $or: [{ _id: input.studentId }, { ugr: input.studentId.toUpperCase() }] }).lean(), Course.findById(qr.courseId).lean(), Lecturer.findById(qr.lecturerId).lean(), Classroom.findById(qr.classroomId).lean()])
   if (!student || !course || !lecturer || !classroom || !course.studentIds.some((id: any) => String(id) === String(student._id))) return error('Student is not enrolled in this course', 403)
   const distance = distanceMeters(input.latitude, input.longitude, classroom.latitude, classroom.longitude); if (distance > classroom.radiusMeters) return error('You are outside the classroom geofence', 403)
   const status = now > new Date(session.startsAt.getTime() + session.gracePeriodMinutes * 60000) ? 'LATE' : 'PRESENT'
