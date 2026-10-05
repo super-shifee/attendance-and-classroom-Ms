@@ -19,7 +19,7 @@ export const submitSchema = z.object({ token: z.string().min(20), studentId: ses
 export async function submitAttendance(input: z.infer<typeof submitSchema>, request: Request) {
   const qr = await QrToken.findOne({ tokenHash: hashToken(input.token), revokedAt: null }).lean(); if (!qr) return error('Invalid QR token', 401)
   const now = new Date(); if (qr.expiresAt <= now || qr.usedAt) return error('QR token expired or already used', 410)
-  const session = await AttendanceSession.findOne({ _id: qr.sessionId, status: 'OPEN' }).lean(); if (!session || now < session.startsAt || now > session.endsAt) return error('Attendance session is closed or unavailable', 410)
+  const session = await AttendanceSession.findOne({ _id: qr.sessionId, status: 'ACTIVE' }).lean(); if (!session || now < session.startsAt || now > session.endsAt) return error('Attendance session is closed or unavailable', 410)
   const [student, course, lecturer, classroom] = await Promise.all([Student.findById(input.studentId).lean(), Course.findById(qr.courseId).lean(), Lecturer.findById(qr.lecturerId).lean(), Classroom.findById(qr.classroomId).lean()])
   if (!student || !course || !lecturer || !classroom || !course.studentIds.some((id: any) => String(id) === String(student._id))) return error('Student is not enrolled in this course', 403)
   const distance = distanceMeters(input.latitude, input.longitude, classroom.latitude, classroom.longitude); if (distance > classroom.radiusMeters) return error('You are outside the classroom geofence', 403)
