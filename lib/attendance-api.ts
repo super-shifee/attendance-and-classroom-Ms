@@ -7,7 +7,8 @@ export const json = (data: unknown, status = 200) => NextResponse.json(data, { s
 export const error = (message: string, status = 400) => json({ error: message }, status)
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
 export const distanceMeters = (aLat: number, aLng: number, bLat: number, bLng: number) => { const r = 6371000; const p = Math.PI / 180; const a = 0.5 - Math.cos((bLat-aLat)*p)/2 + Math.cos(aLat*p)*Math.cos(bLat*p)*(1-Math.cos((bLng-aLng)*p))/2; return 2*r*Math.asin(Math.sqrt(a)) }
-export const sessionIdSchema = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid identifier')
+export const objectIdSchema = z.string().regex(/^[a-f\d]{24}$/i, 'Identifier must be a 24-character MongoDB ObjectId')
+export const sessionIdSchema = objectIdSchema
 export async function requireDb() { try { await connectDb(); return null } catch { return error('Database connection is unavailable. Configure MONGODB_URI.', 503) } }
 export function lecturerId(request: Request) { return request.headers.get('x-lecturer-id') }
 
