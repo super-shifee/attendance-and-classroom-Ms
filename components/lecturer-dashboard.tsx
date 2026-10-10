@@ -48,7 +48,7 @@ function QrDialog({ close }: { close: () => void }) {
   const [errorMessage, setErrorMessage] = useState('')
   const [starting, setStarting] = useState(false)
   const [session, setSession] = useState<{ expiresAt: string } | null>(null)
-  const [options, setOptions] = useState<{ courses: { _id: string; code: string; name: string }[]; lecturers: { _id: string; fullName: string; staffId: string }[]; classrooms: { _id: string; name: string; campus: string }[] }>({ courses: [], lecturers: [], classrooms: [] })
+  const [options, setOptions] = useState<{ courses: { _id: string; code: string; name: string; lecturerId?: string }[]; lecturers: { _id: string; fullName: string; staffId: string }[]; classrooms: { _id: string; name: string; campus: string }[] }>({ courses: [], lecturers: [], classrooms: [] })
   const [optionsLoading, setOptionsLoading] = useState(true)
   const [optionsError, setOptionsError] = useState('')
 
@@ -58,6 +58,12 @@ function QrDialog({ close }: { close: () => void }) {
       .catch((error) => setOptionsError(error instanceof Error ? error.message : 'Could not load attendance options.'))
       .finally(() => setOptionsLoading(false))
   }, [])
+
+  useEffect(() => {
+    if (!courseId || lecturerId) return
+    const selectedCourse = options.courses.find((course) => course._id === courseId)
+    if (selectedCourse?.lecturerId && options.lecturers.some((lecturer) => lecturer._id === selectedCourse.lecturerId)) setLecturerId(selectedCourse.lecturerId)
+  }, [courseId, lecturerId, options.courses, options.lecturers])
 
   async function startSession() {
     setStarting(true)
