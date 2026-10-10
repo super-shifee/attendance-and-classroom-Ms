@@ -2,8 +2,10 @@ import { AttendanceSession, connectDb } from '@/lib/models'
 import { createQr, error, json, sessionIdSchema, requireDb } from '@/lib/attendance-api'
 export async function POST(request: Request) {
   const unavailable = await requireDb(); if (unavailable) return unavailable
-  const appUrl = process.env.APP_URL?.trim().replace(/\/$/, '')
-  if (!appUrl || !/^https:\/\//i.test(appUrl)) return error('The production attendance URL is not configured. Set APP_URL to the public HTTPS domain.', 503)
+  const configuredUrl = process.env.APP_URL?.trim()
+  const deploymentUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim() || process.env.VERCEL_URL?.trim()
+  const appUrl = (configuredUrl || (deploymentUrl ? `https://${deploymentUrl}` : '')).replace(/\/$/, '')
+  if (!/^https:\/\//i.test(appUrl)) return error('The production attendance URL is not configured. Set APP_URL to the public HTTPS domain.', 503)
   const body = await request.json(); const parsed = sessionIdSchema.safeParse(body.sessionId)
   if (!parsed.success) return error('Invalid sessionId')
   const session = await AttendanceSession.findOne({ _id: parsed.data, status: 'OPEN' })
