@@ -1,3 +1,14 @@
 import { AttendanceSession, connectDb } from '@/lib/models'
 import { createQr, error, json, sessionIdSchema, requireDb } from '@/lib/attendance-api'
-export async function POST(request: Request) { const unavailable = await requireDb(); if (unavailable) return unavailable; const body = await request.json(); const parsed = sessionIdSchema.safeParse(body.sessionId); if (!parsed.success) return error('Invalid sessionId'); const session = await AttendanceSession.findOne({ _id: parsed.data, status: 'OPEN' }); if (!session) return error('Open session not found', 404); if (session.expiresAt <= new Date()) return error('Session has expired', 410); const token = await createQr(session); return json({ token, expiresAt: session.expiresAt, sessionId: session._id }) }
+export async function POST(request: Request) {
+  const unavailable = await requireDb(); if (unavailable) return unavailable
+  const appUrl = process.env.APP_URL?.trim().replace(/\/$/, '')
+  if (!appUrl || !/^https:\/\//i.test(appUrl)) return error('The production attendance URL is not configured. Set APP_URL to the public HTTPS domain.', 503)
+  const body = await request.json(); const parsed = sessionIdSchema.safeParse(body.sessionId)
+  if (!parsed.success) return error('Invalid sessionId')
+  const session = await AttendanceSession.findOne({ _id: parsed.data, status: 'OPEN' })
+  if (!session) return error('Open session not found', 404)
+  if (session.expiresAt <= new Date()) return error('Session has expired', 410)
+  const token = await createQr(session)
+  return json({ token, url: `${appUrl}/attendance/${encodeURIComponent(token)}`, expiresAt: session.expiresAt, sessionId: session._id })
+}
