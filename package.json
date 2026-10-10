@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "seed:attendance": "node --env-file-if-exists=/vercel/share/.env.project scripts/seed-attendance.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",
