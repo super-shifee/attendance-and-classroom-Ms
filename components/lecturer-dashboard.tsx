@@ -3,7 +3,8 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useMemo, useState } from 'react'
-import { Activity, Bell, BookOpen, CalendarDays, CheckCircle2, ClipboardCheck, FileBarChart, Grid2X2, LayoutDashboard, Menu, Plus, QrCode, Search, ShieldCheck, Users, X } from 'lucide-react'
+import QRCode from 'qrcode'
+import { Activity, Bell, BookOpen, CalendarDays, CheckCircle2, ClipboardCheck, FileBarChart, Grid2X2, LayoutDashboard, LoaderCircle, Menu, Plus, QrCode, Search, ShieldCheck, Users, X } from 'lucide-react'
 
 const nav = [
   ['Overview', '/lecturer/overview', LayoutDashboard], ['Attendance', '/lecturer/attendance', ClipboardCheck], ['My Courses', '/lecturer/courses', BookOpen], ['Students', '/lecturer/students', Users], ['Classrooms', '/lecturer/classrooms', Grid2X2], ['QR Codes', '/lecturer/qr-codes', QrCode], ['Reports', '/lecturer/reports', FileBarChart], ['Announcements', '/lecturer/announcements', Bell],
@@ -37,4 +38,39 @@ function Heading({ eyebrow, title, subtitle, action }: any) { return <div classN
 function Card({ title, children, className='' }: any) { return <section className={`rounded-2xl border border-[#e8e9f1] bg-white p-5 sm:p-6 ${className}`}><h3 className="mb-5 text-sm font-bold">{title}</h3>{children}</section> }
 function Toolbar({ query, setQuery }: any) { return <div className="mb-5 flex flex-wrap gap-2"><div className="flex items-center rounded-lg border px-3"><Search size={15} className="text-[#aaaab8]"/><input value={query} onChange={(e)=>setQuery(e.target.value)} placeholder="Search records" className="w-48 bg-transparent px-2 py-2 text-xs outline-none"/></div><select className="rounded-lg border px-3 py-2 text-xs"><option>All courses</option><option>CS 301</option><option>CS 405</option></select><select className="rounded-lg border px-3 py-2 text-xs"><option>All statuses</option><option>Present</option><option>Late</option><option>Absent</option></select></div> }
 function DataTable({ rows }: { rows: string[][] }) { return <div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-xs"><thead><tr className="border-b text-[10px] uppercase tracking-wider text-[#999baa]"><th className="px-3 py-3">Student</th><th className="px-3 py-3">Course</th><th className="px-3 py-3">Check-in</th><th className="px-3 py-3">Status</th></tr></thead><tbody>{rows.map((r)=><tr className="border-b last:border-0" key={r[1]}><td className="px-3 py-4"><b>{r[0]}</b><span className="mt-1 block text-[10px] text-[#999baa]">{r[1]}</span></td><td className="px-3 py-4">{r[2]}</td><td className="px-3 py-4">{r[3]}</td><td className="px-3 py-4"><span className="rounded-md bg-[#e8f8f2] px-2 py-1 font-bold text-[#269b77]">{r[4]}</span></td></tr>)}</tbody></table></div> }
-function QrDialog({ close }: { close: ()=>void }) { return <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-5"><div className="w-full max-w-md rounded-3xl bg-white p-6"><div className="flex justify-between"><div><p className="text-xs font-bold uppercase text-[#5046e5]">Secure session</p><h2 className="mt-1 text-xl font-bold">Generate dynamic QR</h2></div><button onClick={close} aria-label="Close dialog"><X/></button></div><div className="my-6 flex justify-center rounded-2xl bg-[#f7f7fc] p-8"><QrCode size={150} strokeWidth={1}/></div><div className="rounded-xl border p-4 text-xs"><p className="flex justify-between"><span>Course</span><b>CS 301 · Data Structures</b></p><p className="mt-3 flex justify-between"><span>Status</span><b className="text-[#269b77]">ACTIVE</b></p></div><div className="mt-5 flex gap-2"><button onClick={close} className="flex-1 rounded-xl border py-3 text-xs font-bold">Close</button><button onClick={close} className="flex-1 rounded-xl bg-[#5046e5] py-3 text-xs font-bold text-white">Start session</button></div></div></div> }
+function QrDialog({ close }: { close: () => void }) {
+  const [courseId, setCourseId] = useState('')
+  const [lecturerId, setLecturerId] = useState('')
+  const [classroomId, setClassroomId] = useState('')
+  const [duration, setDuration] = useState('60')
+  const [qrDataUrl, setQrDataUrl] = useState('')
+  const [attendanceUrl, setAttendanceUrl] = useState('')
+  const [errorMessage, setErrorMessage] = useState('')
+  const [starting, setStarting] = useState(false)
+  const [session, setSession] = useState<{ expiresAt: string } | null>(null)
+
+  async function startSession() {
+    setStarting(true)
+    setErrorMessage('')
+    setQrDataUrl('')
+    try {
+      const now = new Date()
+      const endsAt = new Date(now.getTime() + Number(duration) * 60000)
+      const sessionResponse = await fetch('/api/attendance/sessions', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ courseId, lecturerId, classroomId, startsAt: now.toISOString(), endsAt: endsAt.toISOString(), expiresAt: endsAt.toISOString(), gracePeriodMinutes: 10 }),
+      })
+      const sessionData = await sessionResponse.json()
+      if (!sessionResponse.ok) throw new Error(sessionData.error || 'Attendance session could not be created.')
+      const qrResponse = await fetch('/api/attendance/qr', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: String(sessionData.session._id) }) })
+      const qrData = await qrResponse.json()
+      if (!qrResponse.ok || typeof qrData.token !== 'string' || qrData.token.length < 20) throw new Error(qrData.error || 'A secure QR token could not be generated.')
+      const url = new URL(`/attendance/${encodeURIComponent(qrData.token)}`, window.location.origin).toString()
+      if (!url.startsWith('https://') && window.location.protocol === 'https:') throw new Error('The attendance URL is not secure.')
+      const dataUrl = await QRCode.toDataURL(url, { errorCorrectionLevel: 'H', margin: 4, width: 480, color: { dark: '#111827', light: '#ffffff' } })
+      setAttendanceUrl(url); setQrDataUrl(dataUrl); setSession({ expiresAt: qrData.expiresAt })
+    } catch (error) { setErrorMessage(error instanceof Error ? error.message : 'Could not start attendance session.') } finally { setStarting(false) }
+  }
+
+  return <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-5"><div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-6"><div className="flex justify-between"><div><p className="text-xs font-bold uppercase text-[#5046e5]">Secure session</p><h2 className="mt-1 text-xl font-bold">Create attendance session</h2></div><button onClick={close} aria-label="Close dialog"><X /></button></div>{!qrDataUrl ? <div className="mt-6 flex flex-col gap-3"><p className="text-xs text-[#77798b]">Use the IDs from your configured course, lecturer, and classroom records.</p>{[['Course ID', courseId, setCourseId], ['Lecturer ID', lecturerId, setLecturerId], ['Classroom ID', classroomId, setClassroomId]].map(([label, value, setter]) => <label key={label as string} className="text-xs font-bold">{label as string}<input value={value as string} onChange={(e) => (setter as (value: string) => void)(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 font-normal" placeholder="24-character MongoDB ID" /></label>)}<label className="text-xs font-bold">Duration in minutes<input type="number" min="1" max="240" value={duration} onChange={(e) => setDuration(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 font-normal" /></label>{errorMessage && <p role="alert" className="text-xs font-semibold text-red-600">{errorMessage}</p>}<button onClick={startSession} disabled={starting || !courseId || !lecturerId || !classroomId} className="mt-2 flex items-center justify-center gap-2 rounded-xl bg-[#5046e5] py-3 text-xs font-bold text-white disabled:opacity-50">{starting && <LoaderCircle className="animate-spin" />}Start session</button></div> : <div className="mt-6 flex flex-col items-center gap-4"><div className="rounded-xl bg-white p-4"><img src={qrDataUrl} alt="Scannable attendance QR code" className="block size-72 max-w-full" /></div><p className="w-full break-all rounded-lg bg-[#f7f7fc] p-3 text-[10px] text-[#77798b]">{attendanceUrl}</p><p className="text-xs font-bold text-[#269b77]">ACTIVE · Expires {session && new Date(session.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p><button onClick={close} className="w-full rounded-xl border py-3 text-xs font-bold">Close</button></div>}</div></div>
+}
