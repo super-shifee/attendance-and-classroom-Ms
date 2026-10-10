@@ -25,13 +25,20 @@ export async function POST(request: Request) {
 
 export async function GET() {
   const unavailable = await requireDb(); if (unavailable) return unavailable
-  const [sessions, courses, lecturers, classrooms] = await Promise.all([
-    AttendanceSession.find({ status: 'OPEN' }).sort({ startsAt: 1 }).limit(50).lean(),
-    Course.find().select('_id code name lecturerId').sort({ code: 1 }).lean(),
-    Lecturer.find().select('_id fullName staffId').sort({ fullName: 1 }).lean(),
-    Classroom.find().select('_id name campus').sort({ name: 1 }).lean(),
-  ])
-  return json({ sessions, options: { courses, lecturers, classrooms } })
+  try {
+    const [sessions, courses, lecturers, classrooms] = await Promise.all([
+      AttendanceSession.find({ status: 'OPEN' }).sort({ startsAt: 1 }).limit(50).lean(),
+      Course.find().select('_id code name lecturerId').sort({ code: 1 }).lean(),
+      Lecturer.find().select('_id fullName staffId').sort({ fullName: 1 }).lean(),
+      Classroom.find().select('_id name campus').sort({ name: 1 }).lean(),
+    ])
+    const counts = { courses: courses.length, lecturers: lecturers.length, classrooms: classrooms.length }
+    console.info('[attendance] loaded session options', counts)
+    return json({ sessions, options: { courses, lecturers, classrooms }, counts })
+  } catch (cause) {
+    console.error('[attendance] failed to load session options', cause instanceof Error ? cause.message : cause)
+    return error('Attendance records could not be loaded from MongoDB.', 503)
+  }
 }
 
 export const dynamic = 'force-dynamic'
