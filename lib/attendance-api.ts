@@ -15,7 +15,7 @@ export function lecturerId(request: Request) { return request.headers.get('x-lec
 export async function createQr(session: any) { const token = randomBytes(32).toString('base64url'); await QrToken.create({ tokenHash: hashToken(token), sessionId: session._id, courseId: session.courseId, lecturerId: session.lecturerId, classroomId: session.classroomId, expiresAt: session.expiresAt }); return token }
 
 export const createSessionSchema = z.object({ courseId: sessionIdSchema, lecturerId: sessionIdSchema, classroomId: sessionIdSchema, startsAt: z.coerce.date(), endsAt: z.coerce.date(), expiresAt: z.coerce.date(), gracePeriodMinutes: z.number().int().min(0).max(60).default(10) }).refine(v => v.endsAt > v.startsAt && v.expiresAt <= v.endsAt, { message: 'Session times are invalid' })
-export const submitSchema = z.object({ token: z.string().min(20), studentId: sessionIdSchema, latitude: z.number().finite(), longitude: z.number().finite(), deviceInfo: z.string().max(300).optional(), faceVerificationStatus: z.enum(['VERIFIED','NOT_VERIFIED','PENDING']).default('NOT_VERIFIED') })
+export const submitSchema = z.object({ token: z.string().min(20), studentId: sessionIdSchema, latitude: z.number().finite(), longitude: z.number().finite(), deviceInfo: z.string().max(300).optional(), faceVerificationStatus: z.literal('VERIFIED') })
 
 export async function submitAttendance(input: z.infer<typeof submitSchema>, request: Request) {
   const qr = await QrToken.findOne({ tokenHash: hashToken(input.token), revokedAt: null }).lean(); if (!qr) return error('Invalid QR token', 401)
