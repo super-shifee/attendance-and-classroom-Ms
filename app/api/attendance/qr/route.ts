@@ -1,13 +1,12 @@
-import { AttendanceSession, connectDb } from '@/lib/models'
+import { AttendanceSession } from '@/lib/models'
 import { createQr, error, json, sessionIdSchema, requireDb } from '@/lib/attendance-api'
+
 export async function POST(request: Request) {
   const unavailable = await requireDb(); if (unavailable) return unavailable
-  const configuredUrl = process.env.APP_URL?.trim().replace(/^['"]|['"]$/g, '')
-  const productionUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim().replace(/^['"]|['"]$/g, '')
-  const canonicalProductionUrl = 'https://attendance-and-classroom-fnn2s0mdk-shifrwmek-1856s-projects.vercel.app'
-  const appUrl = (configuredUrl || (productionUrl ? `https://${productionUrl}` : canonicalProductionUrl)).replace(/\/$/, '')
+  const appUrl = process.env.APP_URL?.trim().replace(/^['"]|['"]$/g, '').replace(/\/$/, '')
   let publicUrl: URL
   try {
+    if (!appUrl) throw new Error('APP_URL is missing')
     publicUrl = new URL(appUrl)
     if (publicUrl.protocol !== 'https:') throw new Error('Attendance URL must use HTTPS')
   } catch {
