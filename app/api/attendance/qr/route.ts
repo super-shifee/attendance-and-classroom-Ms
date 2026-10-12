@@ -3,9 +3,13 @@ import { createQr, error, json, sessionIdSchema, requireDb } from '@/lib/attenda
 
 export async function POST(request: Request) {
   const unavailable = await requireDb(); if (unavailable) return unavailable
-  const configuredOrigin = process.env.VERCEL_PROJECT_PRODUCTION_URL
-    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-    : process.env.APP_URL
+  // APP_URL is the explicit public origin for QR links. Vercel's automatic
+  // production URL can point at a different deployment or stale project alias.
+  const configuredOrigin = process.env.APP_URL ?? (
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : undefined
+  )
   const appUrl = configuredOrigin?.trim().replace(/^['"]|['"]$/g, '').replace(/\/$/, '')
   let publicUrl: URL
   try {
