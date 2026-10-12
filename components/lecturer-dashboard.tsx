@@ -22,7 +22,7 @@ export default function LecturerDashboard({ section = 'overview', detail }: { se
   const [showQr, setShowQr] = useState(false)
   const [loading, setLoading] = useState(section === 'attendance')
   const [apiRecords, setApiRecords] = useState<typeof records>(records)
-  useEffect(() => { if (section !== 'attendance') return; fetch('/api/attendance/records').then((r) => r.ok ? r.json() : null).then((data) => { if (Array.isArray(data?.records)) setApiRecords(data.records.map((r: any) => [r.studentName ?? 'Student', r.ugr ?? '—', r.courseName ?? 'Course', r.checkInTime ?? '—', r.status ?? 'Present'])) }).catch(() => undefined).finally(() => setLoading(false)) }, [section])
+  useEffect(() => { if (section !== 'attendance') return; let active = true; const load = () => fetch('/api/attendance/records').then((r) => r.ok ? r.json() : null).then((data) => { if (active && Array.isArray(data?.records)) setApiRecords(data.records.map((r: any) => [r.studentFullName ?? 'Student', r.ugr ?? '—', `${r.courseCode ?? ''} · ${r.course ?? 'Course'}`, r.checkInTime ? new Date(r.checkInTime).toLocaleString() : '—', r.status ?? 'Present'])) }).catch(() => undefined).finally(() => { if (active) setLoading(false) }); load(); const interval = window.setInterval(load, 5000); return () => { active = false; window.clearInterval(interval) } }, [section])
   const title = nav.find(([label, href]) => href.endsWith(section))?.[0] ?? 'Page Not Found'
   const filtered = useMemo(() => apiRecords.filter((r) => r.join(' ').toLowerCase().includes(query.toLowerCase())), [apiRecords, query])
   return <main className="min-h-screen bg-[#f7f8fc] text-[#171a2b]"><div className="flex min-h-screen">
