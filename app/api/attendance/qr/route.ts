@@ -16,10 +16,8 @@ export async function POST(request: Request) {
     if (!appUrl) throw new Error('Production origin is missing')
     publicUrl = new URL(appUrl)
     if (publicUrl.protocol !== 'https:') throw new Error('Attendance URL must use HTTPS')
-    if (publicUrl.hostname.endsWith('.vercel.app') && publicUrl.hostname.includes('-')) {
-      const isProjectProductionHost = Boolean(process.env.VERCEL_PROJECT_PRODUCTION_URL) && publicUrl.hostname === process.env.VERCEL_PROJECT_PRODUCTION_URL
-      if (!isProjectProductionHost) throw new Error('Preview deployment URL is not allowed')
-    }
+    if (publicUrl.username || publicUrl.password || publicUrl.search || publicUrl.hash) throw new Error('Attendance URL must be a clean origin')
+    if (publicUrl.hostname === 'localhost' || publicUrl.hostname === '127.0.0.1' || publicUrl.hostname.endsWith('.v0.build') || publicUrl.hostname.endsWith('.v0.app')) throw new Error('Attendance URL must use the public production domain')
   } catch {
     return error('The production attendance URL is not configured. Set APP_URL to the public HTTPS domain.', 503)
   }
