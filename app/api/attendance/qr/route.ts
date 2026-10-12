@@ -3,12 +3,19 @@ import { createQr, error, json, sessionIdSchema, requireDb } from '@/lib/attenda
 
 export async function POST(request: Request) {
   const unavailable = await requireDb(); if (unavailable) return unavailable
-  const appUrl = process.env.APP_URL?.trim().replace(/^['"]|['"]$/g, '').replace(/\/$/, '')
+  const configuredOrigin = process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+    : process.env.APP_URL
+  const appUrl = configuredOrigin?.trim().replace(/^['"]|['"]$/g, '').replace(/\/$/, '')
   let publicUrl: URL
   try {
-    if (!appUrl) throw new Error('APP_URL is missing')
+    if (!appUrl) throw new Error('Production origin is missing')
     publicUrl = new URL(appUrl)
     if (publicUrl.protocol !== 'https:') throw new Error('Attendance URL must use HTTPS')
+    if (publicUrl.hostname.endsWith('.vercel.app') && publicUrl.hostname.includes('-')) {
+      const isProjectProductionHost = Boolean(process.env.VERCEL_PROJECT_PRODUCTION_URL) && publicUrl.hostname === process.env.VERCEL_PROJECT_PRODUCTION_URL
+      if (!isProjectProductionHost) throw new Error('Preview deployment URL is not allowed')
+    }
   } catch {
     return error('The production attendance URL is not configured. Set APP_URL to the public HTTPS domain.', 503)
   }
