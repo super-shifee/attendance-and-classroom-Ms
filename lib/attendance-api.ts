@@ -23,17 +23,22 @@ const normalizeUgr = (value: string) => value.toLocaleUpperCase().replace(/[\s\/
 export { normalizeName, normalizeUgr }
 
 export async function submitAttendance(input: z.infer<typeof submitSchema>, request: Request) {
-  if (!input.faceVerified) return error('Face verification is required before attendance can be submitted.', 403)
-  const qr = await QrToken.findOne({ tokenHash: hashToken(input.token), revokedAt: null }).lean(); if (!qr) return error('Invalid QR token', 401)
-  const now = new Date(); if (qr.expiresAt <= now) return error('QR token expired', 410)
-  const session = await AttendanceSession.findOne({ _id: qr.sessionId, status: 'OPEN' }).lean(); if (!session || now < session.startsAt || now > session.endsAt) return error('Attendance session is closed or unavailable', 410)
+  const debug = (stage: string, details: Record<string, unknown> = {}) => { if (process.env.NODE_ENV !== 'production') console.log('[v0] attendance validation', { stage, ...details }) }
+  debug('request received', { ugr: normalizeUgr(input.ugr), nameLength: input.fullName.trim().length, faceVerified: input.faceVerified })
+  if (!input.faceVerified) { debug('face verification missing'); return error('Face verification is required before attendance can be submitted.', 403) }
+  const qr = await QrToken.findOne({ tokenHash: hashToken(input.token), revokedAt: null }).lean(); if (!qr) { debug('qr not found'); return error('Invalid QR token', 401) }
+  const now = new Date(); if (qr.expiresAt <= now) { debug('qr expired', { expiresAt: qr.expiresAt }); return error('QR token expired', 410) }
+  const session = await AttendanceSession.findOne({ _id: qr.sessionId, status: 'OPEN' }).lean(); if (!session || now < session.startsAt || now > session.endsAt) { debug('session unavailable', { sessionId: String(qr.sessionId), found: Boolean(session) }); return error('Attendance session is closed or unavailable', 410) }
   const [students, course, lecturer, classroom] = await Promise.all([Student.find({}).select('fullName ugr').lean(), Course.findById(qr.courseId).lean(), Lecturer.findById(qr.lecturerId).lean(), Classroom.findById(qr.classroomId).lean()])
-  const matchingStudents = students.filter((candidate: any) => normalizeUgr(candidate.ugr) === normalizeUgr(input.ugr))
-  if (matchingStudents.length > 1) return error('Multiple student records use this registration number. Contact an administrator.', 409)
+  const normalizedInputUgr = normalizeUgr(input.ugr)
+  const matchingStudents = students.filter((candidate: any) => normalizeUgr(String(candidate.ugr)) === normalizedInputUgr)
+  debug('student lookup', { studentCount: students.length, matchingCount: matchingStudents.length, courseFound: Boolean(course), courseEnrollmentCount: course?.studentIds?.length ?? 0 })
+  if (matchingStudents.length > 1) { debug('duplicate registration number'); return error('Multiple student records use this registration number. Contact an administrator.', 409) }
   const student = matchingStudents[0]
-  if (!student) return error('No student was found with that registration number.', 403)
-  if (normalizeName(student.fullName) !== normalizeName(input.fullName)) return error('The name does not match the registration number.', 403)
-  if (!course || !lecturer || !classroom || !course.studentIds.some((id: any) => String(id) === String(student._id))) return error('Student is not enrolled in this course', 403)
+  if (!student) { debug('student not found', { normalizedUgr: normalizedInputUgr }); return error('No student was found with that registration number.', 403) }
+  if (normalizeName(String(student.fullName)) !== normalizeName(input.fullName)) { debug('name mismatch', { studentId: String(student._id) }); return error('The name does not match the registration number.', 403) }
+  if (!course || !lecturer || !classroom) { debug('related record missing', { course: Boolean(course), lecturer: Boolean(lecturer), classroom: Boolean(classroom) }); return error('Attendance session data is incomplete.', 503) }
+  if (!course.studentIds.some((id: any) => String(id) === String(student._id))) { debug('student not enrolled', { studentId: String(student._id), courseId: String(course._id) }); return error('Student is not enrolled in this course', 403) }
   const status = now > new Date(session.startsAt.getTime() + session.gracePeriodMinutes * 60000) ? 'LATE' : 'PRESENT'
   try { const record = await AttendanceRecord.create({ studentId: student._id, sessionId: session._id, courseId: course._id, studentFullName: student.fullName, ugr: student.ugr, course: course.name, courseCode: course.code, lecturer: lecturer.fullName, classroom: classroom.name, campus: classroom.campus, date: now, checkInTime: now, status, faceVerificationStatus: 'NOT_VERIFIED', geolocationVerificationStatus: 'VERIFIED', qrVerificationStatus: 'VERIFIED', deviceInfo: input.deviceInfo, ipAddress: request.headers.get('x-forwarded-for')?.split(',')[0] }) ; return json({ record }, 201) } catch (e: any) { if (e?.code === 11000) return error('Attendance already recorded for this session', 409); throw e }
 }
