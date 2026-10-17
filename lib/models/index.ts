@@ -23,12 +23,31 @@ export const models = { User, Student, Lecturer, Course, Classroom, AttendanceSe
 
 export type AttendanceStatus = 'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED'
 
+const MONGODB_URI_ERROR = 'MONGODB_URI is not configured on the server'
+
+declare global {
+  var __attendanceMongo: Promise<typeof mongoose> | undefined
+}
+
+/**
+ * Reuse one Mongoose connection per serverless runtime. The rejected-promise
+ * reset is important: a transient Atlas/network failure must not poison the
+ * runtime for every subsequent request.
+ */
 export async function connectDb() {
-  if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is not configured')
+  const uri = process.env.MONGODB_URI?.trim()
+  if (!uri) throw new Error(MONGODB_URI_ERROR)
   if (mongoose.connection.readyState === 1) return mongoose.connection
-  if (!globalThis.__attendanceMongo) globalThis.__attendanceMongo = mongoose.connect(process.env.MONGODB_URI, { bufferCommands: false })
+  if (mongoose.connection.readyState === 0 && !globalThis.__attendanceMongo) {
+    globalThis.__attendanceMongo = mongoose.connect(uri, {
+      bufferCommands: false,
+      serverSelectionTimeoutMS: 5000,
+      maxPoolSize: 10,
+    }).catch((cause) => {
+      globalThis.__attendanceMongo = undefined
+      throw cause
+    })
+  }
   await globalThis.__attendanceMongo
   return mongoose.connection
 }
-
-declare global { var __attendanceMongo: Promise<typeof mongoose> | undefined }
