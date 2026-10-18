@@ -19,6 +19,7 @@ export default function StudentAttendancePage({ params }: { params: Promise<{ to
   const [message, setMessage] = useState('Start the camera to begin.')
   const [error, setError] = useState('')
   const [record, setRecord] = useState<RecordData | null>(null)
+  const [verificationToken, setVerificationToken] = useState('')
   const [loading, setLoading] = useState(true)
 
   const stopCamera = useCallback(() => {
@@ -48,14 +49,24 @@ export default function StudentAttendancePage({ params }: { params: Promise<{ to
 
   useEffect(() => { let cancelled = false; params.then(({ token: value }) => { if (cancelled) return; setToken(value); fetch('/api/attendance/validate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: value }) }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Attendance session is unavailable.'); setSession(data) }).catch((cause) => setError(cause instanceof Error ? cause.message : 'Attendance session is unavailable.')).finally(() => setLoading(false)) }); return () => { cancelled = true; ++runRef.current; stopCamera() } }, [params, stopCamera])
 
-  function verifyFace() {
+  async function verifyFace() {
     const video = videoRef.current
     if (state !== 'ready' || !video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.videoWidth < 2) { setState('failed'); setError('The camera has no usable frame. Start the camera again.'); return }
-    setState('verifying'); setError(''); setMessage('Checking the captured frame…')
-    setState('failed'); setError('Face verification is not configured on this deployment. No attendance will be submitted. Connect a real face-verification provider, then retry.')
+    if (!name.trim() || !ugr.trim()) { setState('failed'); setError('Enter your full name and registration number before verifying.'); return }
+    setState('verifying'); setError(''); setMessage('Checking the captured frame securely…')
+    try {
+      const canvas = document.createElement('canvas'); canvas.width = video.videoWidth; canvas.height = video.videoHeight
+      canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height)
+      const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error('The camera frame could not be captured.')), 'image/jpeg', 0.9))
+      const body = new FormData(); body.append('image', blob, 'face.jpg'); body.append('token', token); body.append('fullName', name); body.append('ugr', ugr)
+      const response = await fetch('/api/attendance/verify', { method: 'POST', body })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Face verification failed. Please try again.')
+      setVerificationToken(data.verificationToken); setState('verified'); setMessage('Face verified successfully. You can now submit attendance.'); stopCamera()
+    } catch (cause) { setState('failed'); setError(cause instanceof Error ? cause.message : 'Face verification failed. Please try again.') }
   }
 
-  async function submit(event: React.FormEvent) { event.preventDefault(); if (state !== 'verified') { setError('Face verification must succeed before submitting attendance.'); return }; setState('submitting'); setError(''); try { const response = await fetch('/api/attendance/submit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, fullName: name, ugr, faceVerified: true, deviceInfo: navigator.userAgent }) }); const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Attendance could not be recorded.'); setRecord(data.record); setState('success'); stopCamera() } catch (cause) { setState('verified'); setError(cause instanceof Error ? cause.message : 'Attendance could not be recorded.') } }
+  async function submit(event: React.FormEvent) { event.preventDefault(); if (state !== 'verified') { setError('Face verification must succeed before submitting attendance.'); return }; setState('submitting'); setError(''); try { const response = await fetch('/api/attendance/submit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, fullName: name, ugr, verificationToken, deviceInfo: navigator.userAgent }) }); const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Attendance could not be recorded.'); setRecord(data.record); setState('success'); stopCamera() } catch (cause) { setState('verified'); setError(cause instanceof Error ? cause.message : 'Attendance could not be recorded.') } }
 
   if (loading) return <main className="flex min-h-screen items-center justify-center bg-[#f7f8fc]"><LoaderCircle className="animate-spin" /></main>
   if (record) return <main className="min-h-screen bg-[#f7f8fc] px-4 py-8"><section className="mx-auto max-w-lg rounded-3xl border bg-white p-7 shadow-sm"><CheckCircle2 className="size-12 text-emerald-600" /><h1 className="mt-5 text-2xl font-bold">Attendance taken successfully!</h1><p className="mt-4">{record.studentFullName} · {record.ugr}</p><p className="mt-2 text-sm text-slate-600">{record.courseCode} · {record.course}</p></section></main>
