@@ -15,7 +15,7 @@ export function lecturerId(request: Request) { return request.headers.get('x-lec
 export async function createQr(session: any) { const token = randomBytes(32).toString('base64url'); await QrToken.create({ tokenHash: hashToken(token), sessionId: session._id, courseId: session.courseId, lecturerId: session.lecturerId, classroomId: session.classroomId, expiresAt: session.expiresAt }); return token }
 
 export const createSessionSchema = z.object({ courseId: sessionIdSchema, lecturerId: sessionIdSchema, classroomId: sessionIdSchema, durationMinutes: z.coerce.number().int().min(1).max(240), gracePeriodMinutes: z.number().int().min(0).max(60).default(10) })
-export const submitSchema = z.object({ token: z.string().min(20), fullName: z.string().trim().min(2).max(120), ugr: z.string().trim().min(3).max(40), deviceInfo: z.string().max(300).optional(), faceVerified: z.boolean() })
+export const submitSchema = z.object({ token: z.string().min(20), fullName: z.string().trim().min(2).max(120), ugr: z.string().trim().min(3).max(40), deviceInfo: z.string().max(300).optional() })
 
 const normalizeName = (value: string) => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
 const normalizeUgr = (value: string) => value.toLocaleUpperCase().replace(/[\s\/_-]+/g, '')
@@ -24,8 +24,7 @@ export { normalizeName, normalizeUgr }
 
 export async function submitAttendance(input: z.infer<typeof submitSchema>, request: Request) {
   const debug = (stage: string, details: Record<string, unknown> = {}) => { if (process.env.NODE_ENV !== 'production') console.log('[v0] attendance validation', { stage, ...details }) }
-  debug('request received', { ugr: normalizeUgr(input.ugr), nameLength: input.fullName.trim().length, faceVerified: input.faceVerified })
-  if (!input.faceVerified) { debug('face verification missing'); return error('Face verification is required before attendance can be submitted.', 403) }
+  debug('request received', { ugr: normalizeUgr(input.ugr), nameLength: input.fullName.trim().length })
   const qr = await QrToken.findOne({ tokenHash: hashToken(input.token), revokedAt: null }).lean(); if (!qr) { debug('qr not found'); return error('Invalid QR token', 401) }
   const now = new Date(); if (qr.expiresAt <= now) { debug('qr expired', { expiresAt: qr.expiresAt }); return error('QR token expired', 410) }
   const session = await AttendanceSession.findOne({ _id: qr.sessionId, status: 'OPEN' }).lean(); if (!session || now < session.startsAt || now > session.endsAt) { debug('session unavailable', { sessionId: String(qr.sessionId), found: Boolean(session) }); return error('Attendance session is closed or unavailable', 410) }
@@ -40,5 +39,5 @@ export async function submitAttendance(input: z.infer<typeof submitSchema>, requ
   if (!course || !lecturer || !classroom) { debug('related record missing', { course: Boolean(course), lecturer: Boolean(lecturer), classroom: Boolean(classroom) }); return error('Attendance session data is incomplete.', 503) }
   if (!course.studentIds.some((id: any) => String(id) === String(student._id))) { debug('student not enrolled', { studentId: String(student._id), courseId: String(course._id) }); return error('Student is not enrolled in this course', 403) }
   const status = now > new Date(session.startsAt.getTime() + session.gracePeriodMinutes * 60000) ? 'LATE' : 'PRESENT'
-  try { const record = await AttendanceRecord.create({ studentId: student._id, sessionId: session._id, courseId: course._id, studentFullName: student.fullName, ugr: student.ugr, course: course.name, courseCode: course.code, lecturer: lecturer.fullName, classroom: classroom.name, campus: classroom.campus, date: now, checkInTime: now, status, faceVerificationStatus: 'NOT_VERIFIED', geolocationVerificationStatus: 'VERIFIED', qrVerificationStatus: 'VERIFIED', deviceInfo: input.deviceInfo, ipAddress: request.headers.get('x-forwarded-for')?.split(',')[0] }) ; return json({ record }, 201) } catch (e: any) { if (e?.code === 11000) return error('Attendance already recorded for this session', 409); throw e }
+  try { const record = await AttendanceRecord.create({ studentId: student._id, sessionId: session._id, courseId: course._id, studentFullName: student.fullName, ugr: student.ugr, normalizedUgr: normalizedInputUgr, course: course.name, courseCode: course.code, lecturer: lecturer.fullName, classroom: classroom.name, campus: classroom.campus, date: now, checkInTime: now, status, geolocationVerificationStatus: 'VERIFIED', qrVerificationStatus: 'VERIFIED', deviceInfo: input.deviceInfo, ipAddress: request.headers.get('x-forwarded-for')?.split(',')[0] }) ; return json({ record }, 201) } catch (e: any) { if (e?.code === 11000) return error('Attendance already recorded for this session', 409); throw e }
 }
