@@ -11,6 +11,9 @@ export async function POST(request: Request) {
   const parsed = createSessionSchema.safeParse(body)
   if (!parsed.success) return error(parsed.error.issues[0]?.message ?? 'Invalid request')
   const input = parsed.data
+  const startedAt = new Date()
+  const expiresAt = new Date(startedAt.getTime() + input.durationMinutes * 60_000)
+  if (!Number.isFinite(expiresAt.getTime()) || expiresAt <= startedAt) return error('Session duration is invalid.')
   if (lecturerId(request) && lecturerId(request) !== input.lecturerId) return error('You are not authorized to create a session for this lecturer.', 403)
   if (!validId(input.courseId)) return error('Course identifier is not a valid database identifier.')
   if (!validId(input.lecturerId)) return error('Lecturer identifier is not a valid database identifier.')
@@ -20,7 +23,10 @@ export async function POST(request: Request) {
   if (!lecturer) return error(`Lecturer not found for identifier ${input.lecturerId}.`, 404)
   if (!classroom) return error(`Classroom not found for identifier ${input.classroomId}.`, 404)
   if (String(course.lecturerId) !== String(lecturer._id)) return error('This lecturer is not assigned to the selected course.', 403)
-  try { const session = await AttendanceSession.create(input); return json({ session }, 201) } catch { return error('The attendance session could not be saved.', 500) }
+  try {
+    const session = await AttendanceSession.create({ courseId: input.courseId, lecturerId: input.lecturerId, classroomId: input.classroomId, startsAt: startedAt, endsAt: expiresAt, expiresAt, gracePeriodMinutes: input.gracePeriodMinutes, status: 'OPEN' })
+    return json({ session }, 201)
+  } catch { return error('The attendance session could not be saved.', 500) }
 }
 
 export async function GET() {
