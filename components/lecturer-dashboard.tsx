@@ -21,7 +21,7 @@ export default function LecturerDashboard({ section = 'overview', detail }: { se
   const [query, setQuery] = useState('')
   const [showQr, setShowQr] = useState(false)
   const [loading, setLoading] = useState(section === 'attendance')
-  const [apiRecords, setApiRecords] = useState<typeof records>(records)
+  const [apiRecords, setApiRecords] = useState<string[][]>([])
   useEffect(() => { if (section !== 'attendance') return; let active = true; const load = () => fetch('/api/attendance/records').then((r) => r.ok ? r.json() : null).then((data) => { if (active && Array.isArray(data?.records)) setApiRecords(data.records.map((r: any) => [r.studentFullName ?? 'Student', r.ugr ?? '—', `${r.courseCode ?? ''} · ${r.course ?? 'Course'}`, r.checkInTime ? new Date(r.checkInTime).toLocaleString() : '—', r.status ?? 'Present'])) }).catch(() => undefined).finally(() => { if (active) setLoading(false) }); load(); const interval = window.setInterval(load, 5000); return () => { active = false; window.clearInterval(interval) } }, [section])
   const title = nav.find(([label, href]) => href.endsWith(section))?.[0] ?? 'Page Not Found'
   const filtered = useMemo(() => apiRecords.filter((r) => r.join(' ').toLowerCase().includes(query.toLowerCase())), [apiRecords, query])
