@@ -15,7 +15,7 @@ export function lecturerId(request: Request) { return request.headers.get('x-lec
 export async function createQr(session: any) { const token = randomBytes(32).toString('base64url'); await QrToken.create({ tokenHash: hashToken(token), sessionId: session._id, courseId: session.courseId, lecturerId: session.lecturerId, classroomId: session.classroomId, expiresAt: session.expiresAt }); return token }
 
 export const createSessionSchema = z.object({ courseId: sessionIdSchema, lecturerId: sessionIdSchema, classroomId: sessionIdSchema, startsAt: z.coerce.date(), endsAt: z.coerce.date(), expiresAt: z.coerce.date(), gracePeriodMinutes: z.number().int().min(0).max(60).default(10) }).refine(v => v.endsAt > v.startsAt && v.expiresAt <= v.endsAt, { message: 'Session times are invalid' })
-export const submitSchema = z.object({ token: z.string().min(20), fullName: z.string().trim().min(2).max(120), ugr: z.string().trim().min(3).max(40), deviceInfo: z.string().max(300).optional(), faceVerified: z.boolean() })
+export const submitSchema = z.object({ token: z.string().min(20), fullName: z.string().trim().min(2).max(120), ugr: z.string().trim().min(3).max(40), deviceInfo: z.string().max(300).optional() })
 
 const normalizeName = (value: string) => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
 const normalizeUgr = (value: string) => value.toLocaleUpperCase().replace(/[\s\/_-]+/g, '')
@@ -24,8 +24,7 @@ export { normalizeName, normalizeUgr }
 
 export async function submitAttendance(input: z.infer<typeof submitSchema>, request: Request) {
   const debug = (stage: string, details: Record<string, unknown> = {}) => { if (process.env.NODE_ENV !== 'production') console.log('[v0] attendance validation', { stage, ...details }) }
-  debug('request received', { ugr: normalizeUgr(input.ugr), nameLength: input.fullName.trim().length, faceVerified: input.faceVerified })
-  if (!input.faceVerified) { debug('face verification missing'); return error('Face verification is required before attendance can be submitted.', 403) }
+  debug('request received', { ugr: normalizeUgr(input.ugr), nameLength: input.fullName.trim().length })
   const qr = await QrToken.findOne({ tokenHash: hashToken(input.token), revokedAt: null }).lean(); if (!qr) { debug('qr not found'); return error('Invalid QR token', 401) }
   const now = new Date(); if (qr.expiresAt <= now) { debug('qr expired', { expiresAt: qr.expiresAt }); return error('QR token expired', 410) }
   const session = await AttendanceSession.findOne({ _id: qr.sessionId, status: 'OPEN' }).lean(); if (!session || now < session.startsAt || now > session.endsAt) { debug('session unavailable', { sessionId: String(qr.sessionId), found: Boolean(session) }); return error('Attendance session is closed or unavailable', 410) }
