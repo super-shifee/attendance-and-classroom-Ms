@@ -31,18 +31,19 @@ const MONGODB_CONNECT_OPTIONS = {
 }
 
 export function getMongoConfigError() {
-  return process.env.MONGODB_URI ? null : new Error('MONGODB_URI is not configured')
+  return process.env.MONGODB_URI?.trim() ? null : new Error('MONGODB_URI is not configured')
 }
 
 export async function connectDb() {
   const configError = getMongoConfigError()
   if (configError) throw configError
   if (mongoose.connection.readyState === 1) return mongoose.connection
+  if (mongoose.connection.readyState === 0) globalThis.__attendanceMongo = undefined
   if (mongoose.connection.readyState === 2 && globalThis.__attendanceMongo) {
     await globalThis.__attendanceMongo
     return mongoose.connection
   }
-  globalThis.__attendanceMongo ??= mongoose.connect(process.env.MONGODB_URI!, MONGODB_CONNECT_OPTIONS).catch((cause) => {
+  globalThis.__attendanceMongo ??= mongoose.connect(process.env.MONGODB_URI!.trim(), MONGODB_CONNECT_OPTIONS).catch((cause) => {
     globalThis.__attendanceMongo = undefined
     throw cause
   })
