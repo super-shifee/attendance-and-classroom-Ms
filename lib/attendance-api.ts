@@ -18,7 +18,7 @@ export const createSessionSchema = z.object({ courseId: sessionIdSchema, lecture
 export const submitSchema = z.object({ token: z.string().min(20), fullName: z.string().trim().min(2).max(120), ugr: z.string().trim().min(3).max(40), deviceInfo: z.string().max(300).optional() })
 
 const normalizeName = (value: string) => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
-const normalizeUgr = (value: string) => value.toLocaleUpperCase().replace(/[\s\/_-]+/g, '')
+const normalizeUgr = (value: string) => value.trim().toLocaleUpperCase().replace(/[\s\/_-]+/g, '')
 
 export { normalizeName, normalizeUgr }
 
