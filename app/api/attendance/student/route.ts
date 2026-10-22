@@ -12,7 +12,7 @@ export async function POST(request: Request) {
   const matches = await Student.find({ ugr: normalizeUgr(parsed.data.ugr) }).select('_id fullName ugr').collation({ locale: 'en', strength: 2 }).lean()
   if (matches.length > 1) return error('Multiple student records use this registration number.', 409)
   const student = matches[0]
-  if (!student) return error('No student was found with that registration number.', 404)
+  if (!student) return error('No student was found with that registration number. Use your official UGR or contact the administrator.', 404)
   if (normalizeName(student.fullName) !== normalizeName(parsed.data.fullName)) return error('The name does not match the registration number.', 403)
   const course = await Course.findOne({ _id: qr.courseId, studentIds: student._id }).lean()
   if (!course) return error('Student is not enrolled in this course', 403)

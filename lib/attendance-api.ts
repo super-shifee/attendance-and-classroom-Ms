@@ -30,7 +30,7 @@ const normalizeUgr = (value: string) => value.trim().toLocaleUpperCase()
 export { normalizeName, normalizeUgr }
 
 export async function submitAttendance(input: z.infer<typeof submitSchema>, request: Request) {
-  const debug = (stage: string, details: Record<string, unknown> = {}) => { if (process.env.NODE_ENV !== 'production') console.log('[v0] attendance validation', { stage, ...details }) }
+  const debug = (stage: string, details: Record<string, unknown> = {}) => console.info('[attendance] validation', { stage, database: 'configured', collection: 'students', ...details })
   debug('request received', { ugr: normalizeUgr(input.ugr), nameLength: input.fullName.trim().length })
   const qr = await QrToken.findOne({ tokenHash: hashToken(input.token), revokedAt: null }).lean(); if (!qr) { debug('qr not found'); return error('Invalid QR token', 401) }
   const now = new Date(); if (qr.expiresAt <= now) { debug('qr expired', { expiresAt: qr.expiresAt }); return error('QR token expired', 410) }
@@ -45,7 +45,7 @@ export async function submitAttendance(input: z.infer<typeof submitSchema>, requ
   debug('student lookup', { matchingCount: matchingStudents.length, courseFound: Boolean(course), courseEnrollmentCount: course?.studentIds?.length ?? 0 })
   if (matchingStudents.length > 1) { debug('duplicate registration number'); return error('Multiple student records use this registration number. Contact an administrator.', 409) }
   const student = matchingStudents[0]
-  if (!student) { debug('student not found', { normalizedUgr: normalizedInputUgr }); return error('No student was found with that registration number.', 404) }
+  if (!student) { debug('student not found', { ugrLength: normalizedInputUgr.length }); return error('No student was found with that registration number. Use your official UGR or contact the administrator.', 404) }
   if (normalizeName(String(student.fullName)) !== normalizeName(input.fullName)) { debug('name mismatch', { studentId: String(student._id) }); return error('The name does not match the registration number.', 403) }
   if (!course || !lecturer || !classroom) { debug('related record missing', { course: Boolean(course), lecturer: Boolean(lecturer), classroom: Boolean(classroom) }); return error('Attendance session data is incomplete.', 503) }
   if (!course.studentIds.some((id: any) => String(id) === String(student._id))) { debug('student not enrolled', { studentId: String(student._id), courseId: String(course._id) }); return error('Student is not enrolled in this course', 403) }

@@ -2,13 +2,14 @@
 
 import { useEffect, useState } from 'react'
 
-type Resource = 'courses' | 'lecturers' | 'classrooms'
+type Resource = 'courses' | 'lecturers' | 'classrooms' | 'students'
 type RecordItem = Record<string, any>
 
 const config = {
   courses: { title: 'My courses', subtitle: 'Manage courses available for attendance sessions.' },
   lecturers: { title: 'Lecturers', subtitle: 'Manage the lecturer records that own courses and sessions.' },
   classrooms: { title: 'Classrooms', subtitle: 'Manage physical rooms used by attendance sessions.' },
+  students: { title: 'Students', subtitle: 'Register official UGRs and enroll students in courses.' },
 } as const
 
 export default function ManagementPage({ resource }: { resource: Resource }) {
@@ -27,7 +28,7 @@ export default function ManagementPage({ resource }: { resource: Resource }) {
       const response = await fetch(`/api/management/${resource}`, { cache: 'no-store' }); const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Records could not be loaded.')
       setRecords(data.records || [])
-      if (resource === 'courses') { const lecturerResponse = await fetch('/api/management/lecturers', { cache: 'no-store' }); const lecturerData = await lecturerResponse.json(); if (lecturerResponse.ok) setLecturers(lecturerData.records || []) }
+      if (resource === 'courses' || resource === 'students') { const lecturerResponse = await fetch('/api/management/lecturers', { cache: 'no-store' }); const lecturerData = await lecturerResponse.json(); if (lecturerResponse.ok) setLecturers(lecturerData.records || []) }
     } catch (cause) { setErrorMessage(cause instanceof Error ? cause.message : 'Records could not be loaded.') } finally { setLoading(false) }
   }
   useEffect(() => { void load() }, [resource])
@@ -49,6 +50,7 @@ export default function ManagementPage({ resource }: { resource: Resource }) {
       <form onSubmit={submit} className="rounded-2xl border border-[#e8e9f1] bg-white p-5 sm:p-6"><div className="flex items-center justify-between"><h3 className="text-sm font-bold">{editing ? 'Edit record' : `Add ${resource.slice(0, -1)}`}</h3>{editing && <button type="button" onClick={reset} className="text-xs font-bold text-[#5046e5]">Cancel</button>}</div>
         {resource === 'courses' && <><Field label="Course code" value={form.code || ''} onChange={(v) => update('code', v)} placeholder="CS301" /><Field label="Course name" value={form.name || ''} onChange={(v) => update('name', v)} placeholder="Data Structures" /><SelectField label="Lecturer" value={form.lecturerId || ''} onChange={(v) => update('lecturerId', v)} options={lecturers.map((item) => [item._id, `${item.fullName} · ${item.staffId}`])} /></>}
         {resource === 'lecturers' && <><Field label="Full name" value={form.fullName || ''} onChange={(v) => update('fullName', v)} placeholder="Dr. Daniel Owusu" /><Field label="Staff ID" value={form.staffId || ''} onChange={(v) => update('staffId', v)} placeholder="DAN001" /><Field label="Campus" value={form.campus || ''} onChange={(v) => update('campus', v)} placeholder="Main Campus" /></>}
+        {resource === 'students' && <><Field label="Full name" value={form.fullName || ''} onChange={(v) => update('fullName', v)} placeholder="Student full name" /><Field label="University registration number" value={form.ugr || ''} onChange={(v) => update('ugr', v)} placeholder="Official UGR" /><Field label="Department" value={form.department || ''} onChange={(v) => update('department', v)} placeholder="Computer Science" /><Field label="Campus" value={form.campus || ''} onChange={(v) => update('campus', v)} placeholder="Main Campus" /></>}
         {resource === 'classrooms' && <><Field label="Room name" value={form.name || ''} onChange={(v) => update('name', v)} placeholder="Room B204" /><Field label="Campus" value={form.campus || ''} onChange={(v) => update('campus', v)} placeholder="Main Campus" /><div className="grid grid-cols-2 gap-3"><Field label="Latitude" value={form.latitude || ''} onChange={(v) => update('latitude', v)} placeholder="5.6037" type="number" /><Field label="Longitude" value={form.longitude || ''} onChange={(v) => update('longitude', v)} placeholder="-0.1870" type="number" /></div><Field label="Radius in meters" value={form.radiusMeters || '100'} onChange={(v) => update('radiusMeters', v)} placeholder="100" type="number" /></>}
         <button disabled={saving} className="mt-6 w-full rounded-xl bg-[#5046e5] px-4 py-3 text-xs font-bold text-white disabled:opacity-60">{saving ? 'Saving…' : editing ? 'Save changes' : 'Save record'}</button>
         {message && <p role="status" className="mt-3 text-xs font-semibold text-[#269b77]">{message}</p>}{errorMessage && <p role="alert" className="mt-3 text-xs font-semibold text-red-600">{errorMessage}</p>}
@@ -57,7 +59,7 @@ export default function ManagementPage({ resource }: { resource: Resource }) {
     </div></section>
 }
 function displayName(record: RecordItem) { return record.code ? `${record.code} · ${record.name}` : record.fullName || record.name }
-function detail(record: RecordItem, resource: Resource) { if (resource === 'courses') return `${record.lecturerId?.fullName || 'Unassigned lecturer'}`; if (resource === 'lecturers') return `${record.staffId} · ${record.campus}`; return `${record.campus} · ${record.latitude}, ${record.longitude}` }
+function detail(record: RecordItem, resource: Resource) { if (resource === 'courses') return `${record.lecturerId?.fullName || 'Unassigned lecturer'}`; if (resource === 'lecturers') return `${record.staffId} · ${record.campus}`; if (resource === 'students') return `${record.ugr} · ${record.campus}`; return `${record.campus} · ${record.latitude}, ${record.longitude}` }
 function Field({ label, value, onChange, placeholder, type = 'text' }: { label: string; value: string; onChange: (value: string) => void; placeholder: string; type?: string }) { return <label className="mt-4 block text-xs font-semibold">{label}<input required value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} type={type} step={type === 'number' ? 'any' : undefined} className="mt-2 w-full rounded-lg border p-3 text-sm" /></label> }
 function SelectField({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: string[][] }) { return <label className="mt-4 block text-xs font-semibold">{label}<select required value={value} onChange={(event) => onChange(event.target.value)} className="mt-2 w-full rounded-lg border p-3 text-sm"><option value="">Select lecturer</option>{options.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label> }
 function Heading({ title, subtitle }: { title: string; subtitle: string }) { return <div><p className="text-[11px] font-bold uppercase tracking-[.17em] text-[#5046e5]">Workspace</p><h2 className="mt-2 text-3xl font-bold tracking-tight">{title}</h2><p className="mt-1 text-sm text-[#858698]">{subtitle}</p></div> }
