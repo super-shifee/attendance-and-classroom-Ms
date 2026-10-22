@@ -18,7 +18,7 @@ export const createSessionSchema = z.object({ courseId: sessionIdSchema, lecture
 export const submitSchema = z.object({ token: z.string().min(20), fullName: z.string().trim().min(2).max(120), ugr: z.string().trim().min(3).max(40), deviceInfo: z.string().max(300).optional() })
 
 const normalizeName = (value: string) => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
-const normalizeUgr = (value: string) => value.toLocaleUpperCase().replace(/[\s\/_-]+/g, '')
+const normalizeUgr = (value: string) => value.trim().toLocaleUpperCase().replace(/[\s\/_-]+/g, '')
 
 export { normalizeName, normalizeUgr }
 
@@ -31,10 +31,10 @@ export async function submitAttendance(input: z.infer<typeof submitSchema>, requ
   const [students, course, lecturer, classroom] = await Promise.all([Student.find({}).select('fullName ugr').lean(), Course.findById(qr.courseId).lean(), Lecturer.findById(qr.lecturerId).lean(), Classroom.findById(qr.classroomId).lean()])
   const normalizedInputUgr = normalizeUgr(input.ugr)
   const matchingStudents = students.filter((candidate: any) => normalizeUgr(String(candidate.ugr)) === normalizedInputUgr)
-  debug('student lookup', { studentCount: students.length, matchingCount: matchingStudents.length, courseFound: Boolean(course), courseEnrollmentCount: course?.studentIds?.length ?? 0 })
+  debug('student lookup', { matchingCount: matchingStudents.length, courseFound: Boolean(course), courseEnrollmentCount: course?.studentIds?.length ?? 0 })
   if (matchingStudents.length > 1) { debug('duplicate registration number'); return error('Multiple student records use this registration number. Contact an administrator.', 409) }
   const student = matchingStudents[0]
-  if (!student) { debug('student not found', { normalizedUgr: normalizedInputUgr }); return error('No student was found with that registration number.', 403) }
+  if (!student) { debug('student not found', { normalizedUgr: normalizedInputUgr }); return error('No student was found with that registration number.', 404) }
   if (normalizeName(String(student.fullName)) !== normalizeName(input.fullName)) { debug('name mismatch', { studentId: String(student._id) }); return error('The name does not match the registration number.', 403) }
   if (!course || !lecturer || !classroom) { debug('related record missing', { course: Boolean(course), lecturer: Boolean(lecturer), classroom: Boolean(classroom) }); return error('Attendance session data is incomplete.', 503) }
   if (!course.studentIds.some((id: any) => String(id) === String(student._id))) { debug('student not enrolled', { studentId: String(student._id), courseId: String(course._id) }); return error('Student is not enrolled in this course', 403) }
