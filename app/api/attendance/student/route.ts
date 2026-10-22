@@ -9,8 +9,7 @@ export async function POST(request: Request) {
   const parsed = schema.safeParse(await request.json()); if (!parsed.success) return error('Enter a valid name and registration number')
   const qr = await QrToken.findOne({ tokenHash: hashToken(parsed.data.token), revokedAt: null }).lean()
   if (!qr || qr.expiresAt <= new Date()) return error('Invalid or expired attendance session', 410)
-  const students = await Student.find({}).select('fullName ugr').lean()
-  const matches = students.filter((candidate: any) => normalizeUgr(candidate.ugr) === normalizeUgr(parsed.data.ugr))
+  const matches = await Student.find({ ugr: normalizeUgr(parsed.data.ugr) }).select('_id fullName ugr').collation({ locale: 'en', strength: 2 }).lean()
   if (matches.length > 1) return error('Multiple student records use this registration number.', 409)
   const student = matches[0]
   if (!student) return error('No student was found with that registration number.', 404)
