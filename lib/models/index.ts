@@ -26,7 +26,12 @@ export type AttendanceStatus = 'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED'
 export async function connectDb() {
   if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is not configured')
   if (mongoose.connection.readyState === 1) return mongoose.connection
-  if (!globalThis.__attendanceMongo) globalThis.__attendanceMongo = mongoose.connect(process.env.MONGODB_URI, { bufferCommands: false })
+  if (!globalThis.__attendanceMongo) {
+    globalThis.__attendanceMongo = mongoose.connect(process.env.MONGODB_URI, { bufferCommands: false }).catch((cause) => {
+      globalThis.__attendanceMongo = undefined
+      throw cause
+    })
+  }
   await globalThis.__attendanceMongo
   return mongoose.connection
 }
