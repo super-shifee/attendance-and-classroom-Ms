@@ -25,7 +25,7 @@ export const createSessionSchema = z.object({ courseId: sessionIdSchema, lecture
 export const submitSchema = z.object({ token: z.string().min(20), fullName: z.string().trim().min(2).max(120), ugr: z.string().trim().min(3).max(40), deviceInfo: z.string().max(300).optional() })
 
 const normalizeName = (value: string) => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
-const normalizeUgr = (value: string) => value.trim().toLocaleUpperCase().replace(/[\s\/_-]+/g, '')
+const normalizeUgr = (value: string) => value.trim().toLocaleUpperCase()
 
 export { normalizeName, normalizeUgr }
 
@@ -35,9 +35,13 @@ export async function submitAttendance(input: z.infer<typeof submitSchema>, requ
   const qr = await QrToken.findOne({ tokenHash: hashToken(input.token), revokedAt: null }).lean(); if (!qr) { debug('qr not found'); return error('Invalid QR token', 401) }
   const now = new Date(); if (qr.expiresAt <= now) { debug('qr expired', { expiresAt: qr.expiresAt }); return error('QR token expired', 410) }
   const session = await AttendanceSession.findOne({ _id: qr.sessionId, status: 'OPEN' }).lean(); if (!session || now < session.startsAt || now > session.endsAt) { debug('session unavailable', { sessionId: String(qr.sessionId), found: Boolean(session) }); return error('Attendance session is closed or unavailable', 410) }
-  const [students, course, lecturer, classroom] = await Promise.all([Student.find({}).select('fullName ugr').lean(), Course.findById(qr.courseId).lean(), Lecturer.findById(qr.lecturerId).lean(), Classroom.findById(qr.classroomId).lean()])
   const normalizedInputUgr = normalizeUgr(input.ugr)
-  const matchingStudents = students.filter((candidate: any) => normalizeUgr(String(candidate.ugr)) === normalizedInputUgr)
+  const [matchingStudents, course, lecturer, classroom] = await Promise.all([
+    Student.find({ ugr: normalizedInputUgr }).select('_id fullName ugr').collation({ locale: 'en', strength: 2 }).lean(),
+    Course.findById(qr.courseId).lean(),
+    Lecturer.findById(qr.lecturerId).lean(),
+    Classroom.findById(qr.classroomId).lean(),
+  ])
   debug('student lookup', { matchingCount: matchingStudents.length, courseFound: Boolean(course), courseEnrollmentCount: course?.studentIds?.length ?? 0 })
   if (matchingStudents.length > 1) { debug('duplicate registration number'); return error('Multiple student records use this registration number. Contact an administrator.', 409) }
   const student = matchingStudents[0]
