@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { NextResponse } from 'next/server'
-import { AttendanceRecord, AttendanceSession, Classroom, Course, Lecturer, QrToken, Student, connectDb } from '@/lib/models'
+import { AttendanceRecord, AttendanceSession, Classroom, Course, Lecturer, QrToken, Student, connectDb, getMongoConfigError } from '@/lib/models'
 import { z } from 'zod'
 
 export const json = (data: unknown, status = 200) => NextResponse.json(data, { status })
@@ -9,7 +9,14 @@ export const hashToken = (token: string) => createHash('sha256').update(token).d
 export const distanceMeters = (aLat: number, aLng: number, bLat: number, bLng: number) => { const r = 6371000; const p = Math.PI / 180; const a = 0.5 - Math.cos((bLat-aLat)*p)/2 + Math.cos(aLat*p)*Math.cos(bLat*p)*(1-Math.cos((bLng-aLng)*p))/2; return 2*r*Math.asin(Math.sqrt(a)) }
 export const objectIdSchema = z.string().regex(/^[a-f\d]{24}$/i, 'Identifier must be a 24-character MongoDB ObjectId')
 export const sessionIdSchema = objectIdSchema
-export async function requireDb() { try { await connectDb(); return null } catch { return error('Database connection is unavailable. Configure MONGODB_URI.', 503) } }
+export async function requireDb() {
+  const configError = getMongoConfigError()
+  if (configError) return error('Database is not configured. Add MONGODB_URI to the server environment.', 503)
+  try { await connectDb(); return null } catch (cause) {
+    console.error('[attendance] MongoDB connection failed', cause instanceof Error ? cause.message : cause)
+    return error('Database connection failed. Check MongoDB credentials, permissions, and network access.', 503)
+  }
+}
 export function lecturerId(request: Request) { return request.headers.get('x-lecturer-id') }
 
 export async function createQr(session: any) { const token = randomBytes(32).toString('base64url'); await QrToken.create({ tokenHash: hashToken(token), sessionId: session._id, courseId: session.courseId, lecturerId: session.lecturerId, classroomId: session.classroomId, expiresAt: session.expiresAt }); return token }

@@ -23,15 +23,29 @@ export const models = { User, Student, Lecturer, Course, Classroom, AttendanceSe
 
 export type AttendanceStatus = 'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED'
 
+const MONGODB_CONNECT_OPTIONS = {
+  bufferCommands: false,
+  serverSelectionTimeoutMS: 8_000,
+  connectTimeoutMS: 8_000,
+  maxPoolSize: 10,
+}
+
+export function getMongoConfigError() {
+  return process.env.MONGODB_URI ? null : new Error('MONGODB_URI is not configured')
+}
+
 export async function connectDb() {
-  if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is not configured')
+  const configError = getMongoConfigError()
+  if (configError) throw configError
   if (mongoose.connection.readyState === 1) return mongoose.connection
-  if (!globalThis.__attendanceMongo) {
-    globalThis.__attendanceMongo = mongoose.connect(process.env.MONGODB_URI, { bufferCommands: false }).catch((cause) => {
-      globalThis.__attendanceMongo = undefined
-      throw cause
-    })
+  if (mongoose.connection.readyState === 2 && globalThis.__attendanceMongo) {
+    await globalThis.__attendanceMongo
+    return mongoose.connection
   }
+  globalThis.__attendanceMongo ??= mongoose.connect(process.env.MONGODB_URI!, MONGODB_CONNECT_OPTIONS).catch((cause) => {
+    globalThis.__attendanceMongo = undefined
+    throw cause
+  })
   await globalThis.__attendanceMongo
   return mongoose.connection
 }
