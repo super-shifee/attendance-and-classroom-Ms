@@ -1,6 +1,7 @@
 import { AttendanceSession, Classroom, Course, Lecturer } from '@/lib/models'
 import { createSessionSchema, error, json, lecturerId, requireDb } from '@/lib/attendance-api'
 import mongoose from 'mongoose'
+import { PublicUrlConfigurationError, getPublicAppUrl } from '@/lib/public-url'
 
 function validId(value: string) { return mongoose.Types.ObjectId.isValid(value) }
 
@@ -11,6 +12,10 @@ export async function POST(request: Request) {
   const parsed = createSessionSchema.safeParse(body)
   if (!parsed.success) return error(parsed.error.issues[0]?.message ?? 'Invalid request')
   const input = parsed.data
+  try { getPublicAppUrl() } catch (cause) {
+    const message = cause instanceof PublicUrlConfigurationError ? cause.message : 'APP_URL is invalid.'
+    return error(`The production attendance URL is not configured. ${message} Set APP_URL to the public HTTPS domain.`, 503)
+  }
   if (lecturerId(request) && lecturerId(request) !== input.lecturerId) return error('You are not authorized to create a session for this lecturer.', 403)
   if (!validId(input.courseId)) return error('Course identifier is not a valid database identifier.')
   if (!validId(input.lecturerId)) return error('Lecturer identifier is not a valid database identifier.')
