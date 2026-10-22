@@ -14,6 +14,21 @@ export async function GET() {
   catch { return error('Students could not be loaded from MongoDB.', 503) }
 }
 
+export async function PUT(request: Request) {
+  const unavailable = await requireDb(); if (unavailable) return unavailable
+  let body: any
+  try { body = await request.json() } catch { return error('Request body must be valid JSON.') }
+  const studentId = id(body.studentId ?? body.id), courseId = id(body.courseId)
+  if (!studentId || !courseId) return error('A valid student and course are required.')
+  try {
+    const [student, course] = await Promise.all([Student.findById(studentId).select('_id fullName ugr').lean(), Course.findById(courseId).select('_id code name studentIds').lean()])
+    if (!student) return error('Student was not found.', 404)
+    if (!course) return error('Course was not found.', 404)
+    await Course.updateOne({ _id: course._id }, { $addToSet: { studentIds: student._id } })
+    return json({ enrolled: true, student, course: { _id: course._id, code: course.code, name: course.name } })
+  } catch { return error('The student could not be enrolled in MongoDB.', 500) }
+}
+
 export async function POST(request: Request) {
   const unavailable = await requireDb(); if (unavailable) return unavailable
   let body: any
