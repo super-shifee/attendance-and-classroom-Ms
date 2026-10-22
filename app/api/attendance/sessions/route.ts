@@ -37,7 +37,7 @@ export async function GET() {
     return json({ sessions, options: { courses, lecturers, classrooms }, counts })
   } catch (cause) {
     console.error('[attendance] failed to load session options', cause instanceof Error ? cause.message : cause)
-    return error('Attendance records could not be loaded from MongoDB.', 503)
+    return error('Course, lecturer, and classroom options could not be loaded from MongoDB.', 503)
   }
 }
 
