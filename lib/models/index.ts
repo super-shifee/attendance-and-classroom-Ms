@@ -4,7 +4,7 @@ const base = { timestamps: true }
 const userSchema = new Schema({ name: { type: String, required: true }, email: { type: String, required: true, unique: true }, role: { type: String, enum: ['STUDENT','LECTURER','ADMIN'], required: true }, passwordHash: String }, base)
 const studentSchema = new Schema({ userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true }, fullName: { type: String, required: true }, ugr: { type: String, required: true, unique: true, uppercase: true }, department: String, campus: { type: String, required: true }, azureFacePersonId: { type: String, select: false }, faceEnrolledAt: Date }, base)
 const lecturerSchema = new Schema({ userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true }, fullName: { type: String, required: true }, staffId: { type: String, required: true, unique: true }, campus: { type: String, required: true } }, base)
-const courseSchema = new Schema({ code: { type: String, required: true, uppercase: true }, name: { type: String, required: true }, lecturerId: { type: Schema.Types.ObjectId, ref: 'Lecturer', required: true }, studentIds: [{ type: Schema.Types.ObjectId, ref: 'Student' }] }, base)
+const courseSchema = new Schema({ code: { type: String, required: true, uppercase: true, unique: true }, name: { type: String, required: true }, lecturerId: { type: Schema.Types.ObjectId, ref: 'Lecturer', required: true }, studentIds: [{ type: Schema.Types.ObjectId, ref: 'Student' }] }, base)
 const classroomSchema = new Schema({ name: { type: String, required: true }, campus: { type: String, required: true }, latitude: { type: Number, required: true }, longitude: { type: Number, required: true }, radiusMeters: { type: Number, default: 100, min: 10 } }, base)
 const sessionSchema = new Schema({ courseId: { type: Schema.Types.ObjectId, ref: 'Course', required: true }, lecturerId: { type: Schema.Types.ObjectId, ref: 'Lecturer', required: true }, classroomId: { type: Schema.Types.ObjectId, ref: 'Classroom', required: true }, startsAt: { type: Date, required: true }, endsAt: { type: Date, required: true }, expiresAt: { type: Date, required: true }, gracePeriodMinutes: { type: Number, default: 10, min: 0 }, status: { type: String, enum: ['OPEN','CLOSED'], default: 'OPEN' }, closedAt: Date }, base)
 const qrTokenSchema = new Schema({ tokenHash: { type: String, required: true, unique: true }, sessionId: { type: Schema.Types.ObjectId, ref: 'AttendanceSession', required: true }, courseId: { type: Schema.Types.ObjectId, ref: 'Course', required: true }, lecturerId: { type: Schema.Types.ObjectId, ref: 'Lecturer', required: true }, classroomId: { type: Schema.Types.ObjectId, ref: 'Classroom', required: true }, expiresAt: { type: Date, required: true }, usedAt: Date, revokedAt: Date }, base)
@@ -23,15 +23,30 @@ export const models = { User, Student, Lecturer, Course, Classroom, AttendanceSe
 
 export type AttendanceStatus = 'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED'
 
+const MONGODB_CONNECT_OPTIONS = {
+  bufferCommands: false,
+  serverSelectionTimeoutMS: 8_000,
+  connectTimeoutMS: 8_000,
+  maxPoolSize: 10,
+}
+
+export function getMongoConfigError() {
+  return process.env.MONGODB_URI?.trim() ? null : new Error('MONGODB_URI is not configured')
+}
+
 export async function connectDb() {
-  if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is not configured')
+  const configError = getMongoConfigError()
+  if (configError) throw configError
   if (mongoose.connection.readyState === 1) return mongoose.connection
-  if (!globalThis.__attendanceMongo) {
-    globalThis.__attendanceMongo = mongoose.connect(process.env.MONGODB_URI, { bufferCommands: false }).catch((cause) => {
-      globalThis.__attendanceMongo = undefined
-      throw cause
-    })
+  if (mongoose.connection.readyState === 0) globalThis.__attendanceMongo = undefined
+  if (mongoose.connection.readyState === 2 && globalThis.__attendanceMongo) {
+    await globalThis.__attendanceMongo
+    return mongoose.connection
   }
+  globalThis.__attendanceMongo ??= mongoose.connect(process.env.MONGODB_URI!.trim(), MONGODB_CONNECT_OPTIONS).catch((cause) => {
+    globalThis.__attendanceMongo = undefined
+    throw cause
+  })
   await globalThis.__attendanceMongo
   return mongoose.connection
 }

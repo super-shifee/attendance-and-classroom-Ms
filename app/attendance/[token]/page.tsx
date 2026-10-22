@@ -58,7 +58,7 @@ export default function StudentAttendancePage({ params }: { params: Promise<{ to
       const response = await fetch('/api/attendance/submit', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ token, fullName: name, ugr, deviceInfo: navigator.userAgent }),
+        body: JSON.stringify({ token, fullName: name.trim(), ugr: ugr.trim(), deviceInfo: navigator.userAgent }),
       })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Attendance could not be recorded.')
