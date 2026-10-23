@@ -18,8 +18,9 @@ export async function GET(request: Request, context: { params: Promise<{ resourc
   if (!isResource(resource)) return error('Unknown management resource.', 404)
   try {
     const query = resource === 'courses' ? Course.find().populate('lecturerId', 'fullName staffId').sort({ code: 1 }) : resource === 'lecturers' ? Lecturer.find().sort({ fullName: 1 }) : Classroom.find().sort({ name: 1 })
-    return json({ records: await query.lean() })
-  } catch { return error('Records could not be loaded from MongoDB.', 503) }
+    const records = await query.lean()
+    return json({ records: records.map((record: any) => ({ ...record, _id: String(record._id), lecturerId: record.lecturerId && typeof record.lecturerId === 'object' ? { ...record.lecturerId, _id: String(record.lecturerId._id) } : record.lecturerId ? String(record.lecturerId) : record.lecturerId })) })
+  } catch (cause) { console.error('[management] records query failed', { resource, message: cause instanceof Error ? cause.message : cause }); return error('Records could not be loaded from MongoDB.', 503) }
 }
 
 export async function PUT(request: Request, context: { params: Promise<{ resource: string }> }) {
