@@ -22,15 +22,23 @@ function validatePublicOrigin(raw: string, source: string) {
   return url.origin
 }
 
+function configuredOrigin(value: string, source: string) {
+  const trimmed = value.trim().replace(/^['"]|['"]$/g, '')
+  return validatePublicOrigin(trimmed.includes('://') ? trimmed : `https://${trimmed}`, source)
+}
+
 export function getPublicAppUrl(request?: Request) {
-  const configured = process.env.APP_URL?.trim().replace(/^['"]|['"]$/g, '')
-  if (configured) return validatePublicOrigin(configured, 'APP_URL')
+  const configured = process.env.APP_URL?.trim()
+  if (configured) return configuredOrigin(configured, 'APP_URL')
 
-  const forwardedHost = request?.headers.get('x-forwarded-host') ?? request?.headers.get('host')
-  const forwardedProto = request?.headers.get('x-forwarded-proto') ?? 'https'
-  if (forwardedHost) return validatePublicOrigin(`${forwardedProto}://${forwardedHost}`, 'deployment origin')
+  const productionUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim()
+  if (productionUrl) return configuredOrigin(productionUrl, 'VERCEL_PROJECT_PRODUCTION_URL')
 
-  throw new PublicUrlConfigurationError('APP_URL is not configured and no deployment origin was provided.')
+  const forwardedHost = request?.headers.get('x-forwarded-host')
+  const forwardedProto = request?.headers.get('x-forwarded-proto')
+  if (forwardedHost && forwardedProto === 'https') return validatePublicOrigin(`https://${forwardedHost}`, 'deployment origin')
+
+  throw new PublicUrlConfigurationError('APP_URL is not configured and VERCEL_PROJECT_PRODUCTION_URL is unavailable.')
 }
 
 export function attendanceUrl(token: string, request?: Request) {
