@@ -37,7 +37,7 @@ export async function submitAttendance(input: z.infer<typeof submitSchema>, requ
   const session = await AttendanceSession.findOne({ _id: qr.sessionId, status: 'OPEN' }).lean(); if (!session || now < session.startsAt || now > session.endsAt) { debug('session unavailable', { sessionId: String(qr.sessionId), found: Boolean(session) }); return error('Attendance session is closed or unavailable', 410) }
   const normalizedInputUgr = normalizeUgr(input.ugr)
   const [matchingStudents, course, lecturer, classroom] = await Promise.all([
-    Student.find({ ugr: normalizedInputUgr }).select('_id fullName ugr').collation({ locale: 'en', strength: 2 }).lean(),
+    Student.find({ $expr: { $eq: [{ $toUpper: { $trim: { input: '$ugr' } } }, normalizedInputUgr] } }).select('_id fullName ugr').lean(),
     Course.findById(session.courseId).lean(),
     Lecturer.findById(session.lecturerId).lean(),
     Classroom.findById(session.classroomId).lean(),
