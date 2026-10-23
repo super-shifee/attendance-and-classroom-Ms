@@ -101,13 +101,11 @@ function QrDialog({ close }: { close: () => void }) {
       })
       const sessionData = await sessionResponse.json()
       if (!sessionResponse.ok) throw new Error(sessionData.error || 'Attendance session could not be created.')
-      const qrResponse = await fetch('/api/attendance/qr', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: String(sessionData.session._id) }) })
-      const qrData = await qrResponse.json()
-      if (!qrResponse.ok || typeof qrData.token !== 'string' || qrData.token.length < 20) throw new Error(qrData.error || 'A secure QR token could not be generated.')
-const url = typeof qrData.url === 'string' ? qrData.url : ''
-  if (!url || !url.startsWith('https://')) throw new Error('The production attendance URL is not configured.')
+      if (typeof sessionData.token !== 'string' || sessionData.token.length < 20) throw new Error('A secure QR token could not be generated.')
+      const url = typeof sessionData.url === 'string' ? sessionData.url : ''
+      if (!url || !url.startsWith('https://')) throw new Error('The production attendance URL is not configured.')
       const dataUrl = await QRCode.toDataURL(url, { errorCorrectionLevel: 'H', margin: 4, width: 480, color: { dark: '#111827', light: '#ffffff' } })
-      setAttendanceUrl(url); setQrDataUrl(dataUrl); setSession({ expiresAt: qrData.expiresAt })
+      setAttendanceUrl(url); setQrDataUrl(dataUrl); setSession({ expiresAt: sessionData.expiresAt })
     } catch (error) { setErrorMessage(error instanceof Error ? error.message : 'Could not start attendance session.') } finally { setStarting(false) }
   }
 

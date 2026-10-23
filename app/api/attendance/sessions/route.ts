@@ -1,5 +1,6 @@
 import { AttendanceSession, Classroom, Course, Lecturer } from '@/lib/models'
-import { createSessionSchema, error, json, lecturerId, requireDb } from '@/lib/attendance-api'
+import { createQr, createSessionSchema, error, json, lecturerId, requireDb } from '@/lib/attendance-api'
+import { PublicUrlConfigurationError, attendanceUrl } from '@/lib/public-url'
 import mongoose from 'mongoose'
 
 function validId(value: string) { return mongoose.Types.ObjectId.isValid(value) }
@@ -20,7 +21,27 @@ export async function POST(request: Request) {
   if (!lecturer) return error(`Lecturer not found for identifier ${input.lecturerId}.`, 404)
   if (!classroom) return error(`Classroom not found for identifier ${input.classroomId}.`, 404)
   if (String(course.lecturerId) !== String(lecturer._id)) return error('This lecturer is not assigned to the selected course.', 403)
-  try { const session = await AttendanceSession.create(input); return json({ session }, 201) } catch { return error('The attendance session could not be saved.', 500) }
+  let publicUrl: string
+  try {
+    publicUrl = attendanceUrl('validation-token', request)
+  } catch (cause) {
+    const message = cause instanceof PublicUrlConfigurationError ? cause.message : 'APP_URL is invalid.'
+    return error(`The production attendance URL is not configured. ${message} Set APP_URL to the public HTTPS domain.`, 503)
+  }
+  let session: any
+  try {
+    session = await AttendanceSession.create({ ...input, status: 'CLOSED' })
+    const token = await createQr(session)
+    await AttendanceSession.updateOne({ _id: session._id, status: 'CLOSED' }, { $set: { status: 'OPEN' } })
+    session.status = 'OPEN'
+    return json({ session, token, url: attendanceUrl(token, request), expiresAt: session.expiresAt, publicUrl }, 201)
+  } catch (cause) {
+    if (session?._id) {
+      await AttendanceSession.deleteOne({ _id: session._id, status: 'CLOSED' }).catch(() => undefined)
+    }
+    console.error('[attendance] session creation failed', cause instanceof Error ? cause.message : cause)
+    return error('The attendance session and QR code could not be created.', 500)
+  }
 }
 
 export async function GET() {
