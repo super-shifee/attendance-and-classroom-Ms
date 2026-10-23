@@ -1,5 +1,6 @@
 import mongoose from 'mongoose'
 
+// This script is intentionally opt-in; it only creates records when an administrator runs it.
 const uri = process.env.MONGODB_URI
 if (!uri) throw new Error('MONGODB_URI is not configured')
 

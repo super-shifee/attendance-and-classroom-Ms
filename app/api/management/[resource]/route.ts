@@ -19,6 +19,7 @@ export async function GET(request: Request, context: { params: Promise<{ resourc
   try {
     const query = resource === 'courses' ? Course.find().populate('lecturerId', 'fullName staffId').sort({ code: 1 }) : resource === 'lecturers' ? Lecturer.find().sort({ fullName: 1 }) : Classroom.find().sort({ name: 1 })
     const records = await query.lean()
+    console.info('[management] loaded records', { database: mongoose.connection.name, resource, collection: models[resource].collection.name, count: records.length })
     return json({ records: records.map((record: any) => ({ ...record, _id: String(record._id), lecturerId: record.lecturerId && typeof record.lecturerId === 'object' ? { ...record.lecturerId, _id: String(record.lecturerId._id) } : record.lecturerId ? String(record.lecturerId) : record.lecturerId })) })
   } catch (cause) { console.error('[management] records query failed', { resource, message: cause instanceof Error ? cause.message : cause }); return error('Records could not be loaded from MongoDB.', 503) }
 }
