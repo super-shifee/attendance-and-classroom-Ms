@@ -24,35 +24,6 @@ export default function StudentAttendancePage({ params, searchParams }: StudentA
 
   useEffect(() => {
     let cancelled = false
-
-    params.then(({ token: value }) => {
-      if (cancelled) return
-      setToken(value)
-      fetch('/api/attendance/validate', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ token: value }),
-      })
-        .then(async (response) => {
-          const data = await response.json()
-          if (!response.ok) throw new Error(data.error || 'Attendance session is unavailable.')
-          setSession(data)
-        })
-        .catch((cause) => {
-          if (!cancelled) setError(cause instanceof Error ? cause.message : 'Attendance session is unavailable.')
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false)
-        })
-    })
-
-    return () => {
-      cancelled = true
-    }
-  }, [params])
-
-  useEffect(() => {
-    let cancelled = false
     Promise.all([
       params?.then((value) => value?.token ?? ''),
       searchParams?.then((value) => {
@@ -86,12 +57,24 @@ export default function StudentAttendancePage({ params, searchParams }: StudentA
   }, [params, searchParams])
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
-
+    event.preventDefault()
+    setError('')
+    const trimmedName = name.trim().replace(/\s+/g, ' ')
+    const trimmedUgr = ugr.trim()
+    if (trimmedName.length < 2) {
+      setError('Enter your full name.')
+      return
+    }
+    if (trimmedUgr.length < 3) {
+      setError('Enter your university registration number.')
+      return
+    }
+    setSubmitting(true)
     try {
       const response = await fetch('/api/attendance/submit', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ token, fullName: name.trim(), ugr: ugr.trim(), deviceInfo: navigator.userAgent }),
+        body: JSON.stringify({ token, fullName: trimmedName, ugr: trimmedUgr, deviceInfo: navigator.userAgent }),
       })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Attendance could not be recorded.')

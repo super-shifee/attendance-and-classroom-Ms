@@ -42,5 +42,5 @@ export function getPublicAppUrl(request?: Request) {
 }
 
 export function attendanceUrl(token: string, request?: Request) {
-  return `${getPublicAppUrl(request)}/attendance/${encodeURIComponent(token)}`
+  return `${getPublicAppUrl(request)}/attendance?token=${encodeURIComponent(token)}`
 }

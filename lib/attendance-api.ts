@@ -6,6 +6,10 @@ import { z } from 'zod'
 export const json = (data: unknown, status = 200) => NextResponse.json(data, { status })
 export const error = (message: string, status = 400) => json({ error: message }, status)
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
+export const isExpired = (value: unknown, now = new Date()) => {
+  const timestamp = value instanceof Date ? value.getTime() : new Date(String(value)).getTime()
+  return !Number.isFinite(timestamp) || now.getTime() > timestamp
+}
 export const distanceMeters = (aLat: number, aLng: number, bLat: number, bLng: number) => { const r = 6371000; const p = Math.PI / 180; const a = 0.5 - Math.cos((bLat-aLat)*p)/2 + Math.cos(aLat*p)*Math.cos(bLat*p)*(1-Math.cos((bLng-aLng)*p))/2; return 2*r*Math.asin(Math.sqrt(a)) }
 export const objectIdSchema = z.string().regex(/^[a-f\d]{24}$/i, 'Identifier must be a 24-character MongoDB ObjectId')
 export const sessionIdSchema = objectIdSchema
@@ -33,15 +37,17 @@ export async function submitAttendance(input: z.infer<typeof submitSchema>, requ
   const debug = (stage: string, details: Record<string, unknown> = {}) => console.info('[attendance] validation', { stage, database: 'configured', collection: 'students', ...details })
   debug('request received', { ugr: normalizeUgr(input.ugr), nameLength: input.fullName.trim().length })
   const qr = await QrToken.findOne({ tokenHash: hashToken(input.token), revokedAt: null }).lean(); if (!qr) { debug('qr not found'); return error('Invalid QR token', 401) }
-  const now = new Date(); if (qr.expiresAt <= now) { debug('qr expired', { expiresAt: qr.expiresAt }); return error('QR token expired', 410) }
-  const session = await AttendanceSession.findOne({ _id: qr.sessionId, status: 'OPEN' }).lean(); if (!session || now < session.startsAt || now > session.endsAt) { debug('session unavailable', { sessionId: String(qr.sessionId), found: Boolean(session) }); return error('Attendance session is closed or unavailable', 410) }
+  const now = new Date(); if (isExpired(qr.expiresAt, now)) { debug('qr expired', { expiresAt: qr.expiresAt, now }); return error('This attendance QR code has expired. Please scan the latest QR code.', 410) }
+  const session = await AttendanceSession.findOne({ _id: qr.sessionId, status: 'OPEN' }).lean(); if (!session) { debug('session unavailable', { sessionId: String(qr.sessionId), found: false }); return error('Invalid QR code. Please scan the latest QR code.', 404) }
+  if (isExpired(session.expiresAt, now) || isExpired(session.endsAt, now) || now < new Date(session.startsAt)) { debug('session expired or unavailable', { sessionId: String(session._id), expiresAt: session.expiresAt, endsAt: session.endsAt, now }); return error('This attendance QR code has expired. Please scan the latest QR code.', 410) }
   const normalizedInputUgr = normalizeUgr(input.ugr)
-  const [matchingStudents, course, lecturer, classroom] = await Promise.all([
-    Student.find({ $expr: { $eq: [{ $toUpper: { $trim: { input: '$ugr' } } }, normalizedInputUgr] } }).select('_id fullName ugr').lean(),
+  const [students, course, lecturer, classroom] = await Promise.all([
+    Student.find().select('_id fullName ugr').lean(),
     Course.findById(session.courseId).lean(),
     Lecturer.findById(session.lecturerId).lean(),
     Classroom.findById(session.classroomId).lean(),
   ])
+  const matchingStudents = students.filter((candidate: any) => normalizeUgr(String(candidate.ugr)) === normalizedInputUgr)
   debug('student lookup', { matchingCount: matchingStudents.length, courseFound: Boolean(course), courseEnrollmentCount: course?.studentIds?.length ?? 0, sessionCourseId: String(session.courseId), tokenCourseMatchesSession: String(qr.courseId) === String(session.courseId) })
   if (matchingStudents.length > 1) { debug('duplicate registration number'); return error('Multiple student records use this registration number. Contact an administrator.', 409) }
   const student = matchingStudents[0]

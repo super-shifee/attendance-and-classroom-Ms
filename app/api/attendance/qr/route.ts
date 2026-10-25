@@ -1,5 +1,5 @@
 import { AttendanceSession } from '@/lib/models'
-import { createQr, error, json, sessionIdSchema, requireDb } from '@/lib/attendance-api'
+import { createQr, error, isExpired, json, sessionIdSchema, requireDb } from '@/lib/attendance-api'
 import { PublicUrlConfigurationError, attendanceUrl } from '@/lib/public-url'
 
 export async function POST(request: Request) {
@@ -15,7 +15,7 @@ export async function POST(request: Request) {
   if (!parsed.success) return error('Invalid sessionId')
   const session = await AttendanceSession.findOne({ _id: parsed.data, status: 'OPEN' })
   if (!session) return error('Open session not found', 404)
-  if (session.expiresAt <= new Date()) return error('Session has expired', 410)
+  if (isExpired(session.expiresAt)) return error('Session has expired', 410)
   const token = await createQr(session)
   return json({ token, url: attendanceUrl(token, request), expiresAt: session.expiresAt, sessionId: session._id })
 }
