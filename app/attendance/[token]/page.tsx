@@ -24,35 +24,6 @@ export default function StudentAttendancePage({ params, searchParams }: StudentA
 
   useEffect(() => {
     let cancelled = false
-
-    params.then(({ token: value }) => {
-      if (cancelled) return
-      setToken(value)
-      fetch('/api/attendance/validate', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ token: value }),
-      })
-        .then(async (response) => {
-          const data = await response.json()
-          if (!response.ok) throw new Error(data.error || 'Attendance session is unavailable.')
-          setSession(data)
-        })
-        .catch((cause) => {
-          if (!cancelled) setError(cause instanceof Error ? cause.message : 'Attendance session is unavailable.')
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false)
-        })
-    })
-
-    return () => {
-      cancelled = true
-    }
-  }, [params])
-
-  useEffect(() => {
-    let cancelled = false
     Promise.all([
       params?.then((value) => value?.token ?? ''),
       searchParams?.then((value) => {
