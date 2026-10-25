@@ -1,5 +1,6 @@
 import mongoose from 'mongoose'
 
+// This script is intentionally opt-in; it only creates records when an administrator runs it.
 const uri = process.env.MONGODB_URI
 if (!uri) throw new Error('MONGODB_URI is not configured')
 
@@ -12,26 +13,10 @@ const Classroom = mongoose.models.Classroom || mongoose.model('Classroom', new m
 
 await mongoose.connect(uri, { bufferCommands: false })
 try {
-  const user = await User.findOneAndUpdate(
-    { email: 'daniel.owusu@attendly.test' },
-    { $setOnInsert: { name: 'Dr. Daniel Owusu', email: 'daniel.owusu@attendly.test', role: 'LECTURER' } },
-    { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
-  )
-  const lecturer = await Lecturer.findOneAndUpdate(
-    { staffId: 'DAN001' },
-    { $setOnInsert: { userId: user._id, fullName: 'Dr. Daniel Owusu', staffId: 'DAN001', campus: 'Main Campus' } },
-    { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
-  )
-  const classroom = await Classroom.findOneAndUpdate(
-    { name: 'Room B204', campus: 'Main Campus' },
-    { $setOnInsert: { name: 'Room B204', campus: 'Main Campus', latitude: 5.6037, longitude: -0.187, radiusMeters: 100 } },
-    { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
-  )
-  const course = await Course.findOneAndUpdate(
-    { code: 'CS301' },
-    { $setOnInsert: { code: 'CS301', name: 'Data Structures', lecturerId: lecturer._id, studentIds: [] } },
-    { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
-  )
+  const user = await User.findOne({ email: 'daniel.lecturer@attendly.local' }) || await User.create({ name: 'Dr. Daniel', email: 'daniel.lecturer@attendly.local', role: 'LECTURER' })
+  const lecturer = await Lecturer.findOne({ staffId: 'DAN001' }) || await Lecturer.create({ userId: user._id, fullName: 'Dr. Daniel', staffId: 'DAN001', campus: 'Main Campus' })
+  const classroom = await Classroom.findOne({ name: '204', campus: 'Main Campus' }) || await Classroom.create({ name: '204', campus: 'Main Campus', latitude: 5.6037, longitude: -0.187, radiusMeters: 100 })
+  const course = await Course.findOne({ code: '301' }) || await Course.create({ code: '301', name: 'Data Structure', lecturerId: lecturer._id, studentIds: [] })
   const counts = { users: await User.countDocuments(), lecturers: await Lecturer.countDocuments(), courses: await Course.countDocuments(), classrooms: await Classroom.countDocuments() }
   console.log(JSON.stringify({ database: mongoose.connection.name, records: { userId: String(user._id), lecturerId: String(lecturer._id), courseId: String(course._id), classroomId: String(classroom._id) }, counts }))
 } finally {
