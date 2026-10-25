@@ -24,14 +24,17 @@ export default function StudentAttendancePage({ params, searchParams, initialTok
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([
-      params?.then((value) => value?.token ?? ''),
-      searchParams?.then((value) => {
-        const tokenValue = value?.token
-        return Array.isArray(tokenValue) ? tokenValue[0] ?? '' : tokenValue ?? ''
-      }),
-    ]).then(([pathToken, queryToken]) => {
-      const value = initialToken || pathToken || queryToken
+    const tokenPromise = initialToken
+      ? Promise.resolve(initialToken)
+      : Promise.all([
+          params?.then((value) => value?.token ?? ''),
+          searchParams?.then((value) => {
+            const tokenValue = value?.token
+            return Array.isArray(tokenValue) ? tokenValue[0] ?? '' : tokenValue ?? ''
+          }),
+        ]).then(([pathToken, queryToken]) => pathToken || queryToken)
+
+    tokenPromise.then((value) => {
       if (cancelled) return
       if (!value) {
         setError('Invalid attendance link. Please scan the QR code provided by your instructor.')
@@ -54,7 +57,7 @@ export default function StudentAttendancePage({ params, searchParams, initialTok
       })
     })
     return () => { cancelled = true }
-  }, [params, searchParams])
+  }, [initialToken, params, searchParams])
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()

@@ -30,14 +30,14 @@ export async function POST(request: Request) {
   }
   let session: any
   try {
-    session = await AttendanceSession.create({ ...input, status: 'CLOSED' })
-    const token = await createQr(session)
-    await AttendanceSession.updateOne({ _id: session._id, status: 'CLOSED' }, { $set: { status: 'OPEN' } })
-    session.status = 'OPEN'
-    return json({ session, token, url: attendanceUrl(token, request), expiresAt: session.expiresAt, publicUrl }, 201)
+    session = await AttendanceSession.create({ ...input, status: 'OPEN' })
+    const savedSession = await AttendanceSession.findOne({ _id: session._id, status: 'OPEN' }).lean()
+    if (!savedSession) throw new Error('The attendance session could not be verified after saving.')
+    const token = await createQr(savedSession)
+    return json({ session: savedSession, token, url: attendanceUrl(token, request), expiresAt: savedSession.expiresAt, publicUrl }, 201)
   } catch (cause) {
     if (session?._id) {
-      await AttendanceSession.deleteOne({ _id: session._id, status: 'CLOSED' }).catch(() => undefined)
+      await AttendanceSession.deleteOne({ _id: session._id, status: 'OPEN' }).catch(() => undefined)
     }
     console.error('[attendance] session creation failed', cause instanceof Error ? cause.message : cause)
     return error('The attendance session and QR code could not be created.', 500)
