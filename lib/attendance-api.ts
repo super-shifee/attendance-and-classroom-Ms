@@ -41,12 +41,13 @@ export async function submitAttendance(input: z.infer<typeof submitSchema>, requ
   const session = await AttendanceSession.findOne({ _id: qr.sessionId, status: 'OPEN' }).lean(); if (!session) { debug('session unavailable', { sessionId: String(qr.sessionId), found: false }); return error('Invalid QR code. Please scan the latest QR code.', 404) }
   if (isExpired(session.expiresAt, now) || isExpired(session.endsAt, now) || now < new Date(session.startsAt)) { debug('session expired or unavailable', { sessionId: String(session._id), expiresAt: session.expiresAt, endsAt: session.endsAt, now }); return error('This attendance QR code has expired. Please scan the latest QR code.', 410) }
   const normalizedInputUgr = normalizeUgr(input.ugr)
-  const [matchingStudents, course, lecturer, classroom] = await Promise.all([
-    Student.find({ $expr: { $eq: [{ $toUpper: { $trim: { input: '$ugr' } } }, normalizedInputUgr] } }).select('_id fullName ugr').lean(),
+  const [students, course, lecturer, classroom] = await Promise.all([
+    Student.find().select('_id fullName ugr').lean(),
     Course.findById(session.courseId).lean(),
     Lecturer.findById(session.lecturerId).lean(),
     Classroom.findById(session.classroomId).lean(),
   ])
+  const matchingStudents = students.filter((candidate: any) => normalizeUgr(String(candidate.ugr)) === normalizedInputUgr)
   debug('student lookup', { matchingCount: matchingStudents.length, courseFound: Boolean(course), courseEnrollmentCount: course?.studentIds?.length ?? 0, sessionCourseId: String(session.courseId), tokenCourseMatchesSession: String(qr.courseId) === String(session.courseId) })
   if (matchingStudents.length > 1) { debug('duplicate registration number'); return error('Multiple student records use this registration number. Contact an administrator.', 409) }
   const student = matchingStudents[0]
