@@ -7,7 +7,9 @@ type State = 'idle' | 'starting' | 'ready' | 'verifying' | 'failed' | 'verified'
 type Session = { course?: { code?: string; name?: string }; lecturer?: { name?: string }; classroom?: { name?: string; campus?: string } }
 type RecordData = { studentFullName: string; ugr: string; courseCode: string; course: string }
 
-export default function StudentAttendancePage({ params }: { params: Promise<{ token: string }> }) {
+export type StudentAttendancePageProps = { params?: Promise<{ token?: string }>; searchParams?: Promise<{ token?: string | string[] }> }
+
+export default function StudentAttendancePage({ params, searchParams }: StudentAttendancePageProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const runRef = useRef(0)
@@ -46,7 +48,7 @@ export default function StudentAttendancePage({ params }: { params: Promise<{ to
     }
   }, [stopCamera])
 
-  useEffect(() => { let cancelled = false; params.then(({ token: value }) => { if (cancelled) return; setToken(value); fetch('/api/attendance/validate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: value }) }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Attendance session is unavailable.'); setSession(data) }).catch((cause) => setError(cause instanceof Error ? cause.message : 'Attendance session is unavailable.')).finally(() => setLoading(false)) }); return () => { cancelled = true; ++runRef.current; stopCamera() } }, [params, stopCamera])
+  useEffect(() => { let cancelled = false; Promise.all([params?.then((value) => value?.token ?? ''), searchParams?.then((value) => { const tokenValue = value?.token; return Array.isArray(tokenValue) ? tokenValue[0] ?? '' : tokenValue ?? '' })]).then(([pathToken, queryToken]) => { const value = pathToken || queryToken; if (cancelled) return; if (!value) { setError('Invalid attendance link. Please scan the QR code provided by your instructor.'); setLoading(false); return } setToken(value); fetch('/api/attendance/validate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: value }) }).then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Attendance session is unavailable.'); setSession(data) }).catch((cause) => setError(cause instanceof Error ? cause.message : 'Attendance session is unavailable.')).finally(() => setLoading(false)) }); return () => { cancelled = true; ++runRef.current; stopCamera() } }, [params, searchParams, stopCamera])
 
   function verifyFace() {
     const video = videoRef.current
