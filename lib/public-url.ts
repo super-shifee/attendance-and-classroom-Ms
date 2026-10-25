@@ -42,5 +42,7 @@ export function getPublicAppUrl(request?: Request) {
 }
 
 export function attendanceUrl(token: string, request?: Request) {
-  return `${getPublicAppUrl(request)}/attendance?token=${encodeURIComponent(token)}`
+  // Keep the token in the dynamic route so QR scanners and Next.js route params
+  // receive the exact same canonical value without query-string coercion.
+  return `${getPublicAppUrl(request)}/attendance/${encodeURIComponent(token)}`
 }

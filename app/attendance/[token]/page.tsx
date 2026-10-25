@@ -10,9 +10,9 @@ type Session = {
 }
 type RecordData = { studentFullName: string; ugr: string; courseCode: string; course: string }
 
-export type StudentAttendancePageProps = { params?: Promise<{ token?: string }>; searchParams?: Promise<{ token?: string | string[] }> }
+export type StudentAttendancePageProps = { params?: Promise<{ token?: string }>; searchParams?: Promise<{ token?: string | string[] }>; initialToken?: string }
 
-export default function StudentAttendancePage({ params, searchParams }: StudentAttendancePageProps) {
+export default function StudentAttendancePage({ params, searchParams, initialToken }: StudentAttendancePageProps) {
   const [token, setToken] = useState('')
   const [session, setSession] = useState<Session | null>(null)
   const [name, setName] = useState('')
@@ -31,7 +31,7 @@ export default function StudentAttendancePage({ params, searchParams }: StudentA
         return Array.isArray(tokenValue) ? tokenValue[0] ?? '' : tokenValue ?? ''
       }),
     ]).then(([pathToken, queryToken]) => {
-      const value = pathToken || queryToken
+      const value = initialToken || pathToken || queryToken
       if (cancelled) return
       if (!value) {
         setError('Invalid attendance link. Please scan the QR code provided by your instructor.')
