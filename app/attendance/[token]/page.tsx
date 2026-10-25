@@ -10,7 +10,9 @@ type Session = {
 }
 type RecordData = { studentFullName: string; ugr: string; courseCode: string; course: string }
 
-export default function StudentAttendancePage({ params }: { params: Promise<{ token: string }> }) {
+export type StudentAttendancePageProps = { params?: Promise<{ token?: string }>; searchParams?: Promise<{ token?: string | string[] }> }
+
+export default function StudentAttendancePage({ params, searchParams }: StudentAttendancePageProps) {
   const [token, setToken] = useState('')
   const [session, setSession] = useState<Session | null>(null)
   const [name, setName] = useState('')
@@ -49,11 +51,41 @@ export default function StudentAttendancePage({ params }: { params: Promise<{ to
     }
   }, [params])
 
+  useEffect(() => {
+    let cancelled = false
+    Promise.all([
+      params?.then((value) => value?.token ?? ''),
+      searchParams?.then((value) => {
+        const tokenValue = value?.token
+        return Array.isArray(tokenValue) ? tokenValue[0] ?? '' : tokenValue ?? ''
+      }),
+    ]).then(([pathToken, queryToken]) => {
+      const value = pathToken || queryToken
+      if (cancelled) return
+      if (!value) {
+        setError('Invalid attendance link. Please scan the QR code provided by your instructor.')
+        setLoading(false)
+        return
+      }
+      setToken(value)
+      fetch('/api/attendance/validate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token: value }),
+      }).then(async (response) => {
+        const data = await response.json()
+        if (!response.ok) throw new Error(data.error || 'Attendance session is unavailable.')
+        setSession(data)
+      }).catch((cause) => {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : 'Attendance session is unavailable.')
+      }).finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    })
+    return () => { cancelled = true }
+  }, [params, searchParams])
+
   async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (submitting) return
-    setSubmitting(true)
-    setError('')
 
     try {
       const response = await fetch('/api/attendance/submit', {
