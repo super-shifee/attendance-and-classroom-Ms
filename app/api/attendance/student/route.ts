@@ -1,8 +1,5 @@
 import { Course, QrToken, Student } from '@/lib/models'
-import { error, hashToken, json, normalizeName, normalizeUgr, requireDb } from '@/lib/attendance-api'
-import { z } from 'zod'
-
-const schema = z.object({ token: z.string().min(20), fullName: z.string().trim().min(2).max(120), ugr: z.string().trim().min(3).max(40) })
+import { error, hashToken, json, normalizeName, normalizeUgr, requireDb, studentVerificationSchema as schema } from '@/lib/attendance-api'
 
 export async function POST(request: Request) {
   const unavailable = await requireDb(); if (unavailable) return unavailable

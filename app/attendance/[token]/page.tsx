@@ -65,8 +65,16 @@ export default function StudentAttendancePage({ params, searchParams }: StudentA
       setError('Enter your full name.')
       return
     }
+    if (trimmedName.length > 120) {
+      setError('Full name is too long.')
+      return
+    }
     if (trimmedUgr.length < 3) {
       setError('Enter your university registration number.')
+      return
+    }
+    if (trimmedUgr.length > 40 || !/^[A-Za-z0-9][A-Za-z0-9\s\/-]*$/.test(trimmedUgr)) {
+      setError('Enter a valid registration number using letters, numbers, slashes, or hyphens.')
       return
     }
     setSubmitting(true)
@@ -96,5 +104,5 @@ export default function StudentAttendancePage({ params, searchParams }: StudentA
     return <main className="min-h-screen bg-[#f7f8fc] px-4 py-8"><section className="mx-auto max-w-lg rounded-3xl border bg-white p-7 shadow-sm"><CheckCircle2 className="size-12 text-emerald-600" aria-hidden="true" /><h1 className="mt-5 text-2xl font-bold">Attendance submitted successfully!</h1><p className="mt-4">{record.studentFullName} · {record.ugr}</p><p className="mt-2 text-sm text-slate-600">{record.courseCode} · {record.course}</p><button type="button" onClick={() => setRecord(null)} className="mt-6 w-full rounded-2xl border border-[#5046e5] px-4 py-3 font-bold text-[#5046e5]">Submit another student</button></section></main>
   }
 
-  return <main className="min-h-screen bg-[#f7f8fc] px-4 py-8 text-[#171a2b]"><section className="mx-auto max-w-lg rounded-3xl border bg-white p-6 shadow-sm sm:p-8"><div className="mb-6 flex items-center gap-3"><div className="flex size-11 items-center justify-center rounded-xl bg-[#5046e5] text-white"><ShieldCheck aria-hidden="true" /></div><div><b>Attendly</b><p className="text-xs text-slate-500">Secure classroom attendance</p></div></div><h1 className="text-2xl font-bold">Student Attendance</h1>{session && <div className="mt-5 grid gap-2 rounded-2xl bg-[#f7f8fc] p-4 text-sm"><b>{session.course?.code} · {session.course?.name}</b><span className="text-slate-500">{session.classroom?.name} · {session.classroom?.campus}</span><span className="text-slate-500">Lecturer: {session.lecturer?.name}</span></div>}<form onSubmit={submit} className="mt-6 grid gap-4"><label className="grid gap-2 font-semibold">Full name<input value={name} onChange={(event) => setName(event.target.value)} className="rounded-2xl border px-5 py-4" autoComplete="name" required /></label><label className="grid gap-2 font-semibold">University registration number<input value={ugr} onChange={(event) => setUgr(event.target.value)} className="rounded-2xl border px-5 py-4" autoComplete="off" required /></label>{error && <p role="alert" className="rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>}<button type="submit" disabled={submitting} className="rounded-2xl bg-[#5046e5] px-4 py-4 font-bold text-white disabled:opacity-50">{submitting ? 'Submitting attendance…' : 'Submit attendance'}</button></form></section></main>
+  return <main className="min-h-screen bg-[#f7f8fc] px-4 py-8 text-[#171a2b]"><section className="mx-auto max-w-lg rounded-3xl border bg-white p-6 shadow-sm sm:p-8"><div className="mb-6 flex items-center gap-3"><div className="flex size-11 items-center justify-center rounded-xl bg-[#5046e5] text-white"><ShieldCheck aria-hidden="true" /></div><div><b>Attendly</b><p className="text-xs text-slate-500">Secure classroom attendance</p></div></div><h1 className="text-2xl font-bold">Student Attendance</h1>{session && <div className="mt-5 grid gap-2 rounded-2xl bg-[#f7f8fc] p-4 text-sm"><b>{session.course?.code} · {session.course?.name}</b><span className="text-slate-500">{session.classroom?.name} · {session.classroom?.campus}</span><span className="text-slate-500">Lecturer: {session.lecturer?.name}</span></div>}<form onSubmit={submit} className="mt-6 grid gap-4"><label className="grid gap-2 font-semibold">Full name<input value={name} onChange={(event) => setName(event.target.value)} className="rounded-2xl border px-5 py-4" autoComplete="name" maxLength={120} required /></label><label className="grid gap-2 font-semibold">University registration number<input value={ugr} onChange={(event) => setUgr(event.target.value)} className="rounded-2xl border px-5 py-4" autoComplete="off" maxLength={40} required /></label>{error && <p role="alert" className="rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>}<button type="submit" disabled={submitting} className="rounded-2xl bg-[#5046e5] px-4 py-4 font-bold text-white disabled:opacity-50">{submitting ? 'Submitting attendance…' : 'Submit attendance'}</button></form></section></main>
 }

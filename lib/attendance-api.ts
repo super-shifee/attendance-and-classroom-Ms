@@ -26,7 +26,12 @@ export function lecturerId(request: Request) { return request.headers.get('x-lec
 export async function createQr(session: any) { const token = randomBytes(32).toString('base64url'); await QrToken.create({ tokenHash: hashToken(token), sessionId: session._id, courseId: session.courseId, lecturerId: session.lecturerId, classroomId: session.classroomId, expiresAt: session.expiresAt }); return token }
 
 export const createSessionSchema = z.object({ courseId: sessionIdSchema, lecturerId: sessionIdSchema, classroomId: sessionIdSchema, startsAt: z.coerce.date(), endsAt: z.coerce.date(), expiresAt: z.coerce.date(), gracePeriodMinutes: z.number().int().min(0).max(60).default(10) }).refine(v => v.endsAt > v.startsAt && v.expiresAt <= v.endsAt, { message: 'Session times are invalid' })
-export const submitSchema = z.object({ token: z.string().min(20), fullName: z.string().trim().min(2).max(120), ugr: z.string().trim().min(3).max(40), deviceInfo: z.string().max(300).optional() })
+const tokenSchema = z.string().trim().min(1, 'Attendance link is missing. Please scan the QR code again.').max(200, 'Attendance link is invalid.')
+const fullNameSchema = z.string().trim().min(2, 'Enter your full name.').max(120, 'Full name is too long.')
+const ugrSchema = z.string().trim().min(3, 'Enter your university registration number.').max(40, 'Registration number is too long.').regex(/^[A-Za-z0-9][A-Za-z0-9\s\/-]*$/, 'Registration number may contain letters, numbers, spaces, slashes, and hyphens.')
+
+export const submitSchema = z.object({ token: tokenSchema, fullName: fullNameSchema, ugr: ugrSchema, deviceInfo: z.string().max(300).optional() })
+export const studentVerificationSchema = z.object({ token: tokenSchema, fullName: fullNameSchema, ugr: ugrSchema })
 
 const normalizeName = (value: string) => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
 const normalizeUgr = (value: string) => value.trim().toLocaleUpperCase().replace(/[\s\/_-]+/g, '')
