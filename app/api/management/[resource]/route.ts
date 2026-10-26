@@ -32,7 +32,7 @@ export async function GET(request: Request, context: { params: Promise<{ resourc
       const enrollments = await Course.find({ studentIds: { $exists: true, $ne: [] } }).select('code name studentIds').lean()
       const byStudent = new Map<string, any[]>()
       for (const course of enrollments) for (const studentId of course.studentIds ?? []) { const key = String(studentId); byStudent.set(key, [...(byStudent.get(key) ?? []), { _id: String(course._id), code: course.code, name: course.name }]) }
-      return json({ records: records.map((record: any) => ({ ...record, _id: String(record._id), userId: String(record.userId), courses: byStudent.get(String(record._id)) ?? [] })) })
+      return json({ records: records.map((record: any) => ({ ...record, _id: String(record._id), userId: String(record.userId), courses: byStudent.get(String(record._id)) ?? [], registeredCourses: record.registeredCourses?.length ? record.registeredCourses : (byStudent.get(String(record._id)) ?? []).map((course: any) => course.name) })) })
     }
     console.info('[management] loaded records', { database: mongoose.connection.name, resource, collection: models[resource].collection.name, count: records.length })
     return json({ records: records.map((record: any) => ({ ...record, _id: String(record._id), lecturerId: record.lecturerId && typeof record.lecturerId === 'object' ? { ...record.lecturerId, _id: String(record.lecturerId._id) } : record.lecturerId ? String(record.lecturerId) : record.lecturerId })) })
@@ -66,9 +66,10 @@ export async function PUT(request: Request, context: { params: Promise<{ resourc
     if (resource === 'students') {
       const { fullName, ugr, department, campus, phone } = studentFields(body)
       const courseIds = Array.isArray(body.courseIds) ? body.courseIds.filter((value: unknown) => id(value)).map((value: unknown) => id(value)!) : []
+      const courseNames = Array.isArray(body.courseNames) ? body.courseNames.map((value: unknown) => text(value)).filter(Boolean) : []
       if (!fullName || !ugr || !campus || (phone && !/^09\d{8}$/.test(phone))) return error('Full name, UGR, campus, and a valid Ethiopian phone number are required.')
       if (await Student.exists({ ugr, _id: { $ne: recordId } })) return error('A student with this UGR already exists.', 409)
-      const record = await Student.findByIdAndUpdate(recordId, { fullName, ugr, department, campus, phone }, { new: true, runValidators: true }).lean()
+      const record = await Student.findByIdAndUpdate(recordId, { fullName, ugr, department, campus, phone, registeredCourses: courseNames }, { new: true, runValidators: true }).lean()
       if (!record) return error('Student was not found.', 404)
       await Course.updateMany({ studentIds: recordId }, { $pull: { studentIds: recordId } })
       if (courseIds.length) await Course.updateMany({ _id: { $in: courseIds } }, { $addToSet: { studentIds: recordId } })
@@ -124,10 +125,11 @@ export async function POST(request: Request, context: { params: Promise<{ resour
     if (resource === 'students') {
       const { fullName, ugr, department, campus, phone } = studentFields(body)
       const courseIds = Array.isArray(body.courseIds) ? body.courseIds.filter((value: unknown) => id(value)).map((value: unknown) => id(value)!) : []
+      const courseNames = Array.isArray(body.courseNames) ? body.courseNames.map((value: unknown) => text(value)).filter(Boolean) : []
       if (!fullName || !ugr || !campus || (phone && !/^09\d{8}$/.test(phone))) return error('Full name, UGR, campus, and a valid Ethiopian phone number are required.')
       if (await Student.exists({ ugr })) return error('A student with this UGR already exists.', 409)
       const user = await User.create({ name: fullName, email: `${ugr.toLowerCase()}@attendly.local`, role: 'STUDENT' })
-      const record = await Student.create({ userId: user._id, fullName, ugr, department, campus, phone })
+      const record = await Student.create({ userId: user._id, fullName, ugr, department, campus, phone, registeredCourses: courseNames })
       if (courseIds.length) await Course.updateMany({ _id: { $in: courseIds } }, { $addToSet: { studentIds: record._id } })
       return json({ record }, 201)
     }
