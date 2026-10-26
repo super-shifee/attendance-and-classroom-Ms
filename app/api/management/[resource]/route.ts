@@ -66,7 +66,9 @@ export async function PUT(request: Request, context: { params: Promise<{ resourc
     if (resource === 'students') {
       const { fullName, ugr, department, campus, phone } = studentFields(body)
       const courseIds = Array.isArray(body.courseIds) ? body.courseIds.filter((value: unknown) => id(value)).map((value: unknown) => id(value)!) : []
-      const courseNames = Array.isArray(body.courseNames) ? body.courseNames.map((value: unknown) => text(value)).filter(Boolean) : []
+      const requestedCourseNames = Array.isArray(body.courseNames) ? body.courseNames.map((value: unknown) => text(value)).filter(Boolean) : []
+      const selectedCourses = courseIds.length ? await Course.find({ _id: { $in: courseIds } }).select('name').lean() : []
+      const courseNames = requestedCourseNames.length ? requestedCourseNames : selectedCourses.map((course: any) => course.name)
       if (!fullName || !ugr || !campus || (phone && !/^09\d{8}$/.test(phone))) return error('Full name, UGR, campus, and a valid Ethiopian phone number are required.')
       if (await Student.exists({ ugr, _id: { $ne: recordId } })) return error('A student with this UGR already exists.', 409)
       const record = await Student.findByIdAndUpdate(recordId, { fullName, ugr, department, campus, phone, registeredCourses: courseNames }, { new: true, runValidators: true }).lean()
@@ -125,7 +127,9 @@ export async function POST(request: Request, context: { params: Promise<{ resour
     if (resource === 'students') {
       const { fullName, ugr, department, campus, phone } = studentFields(body)
       const courseIds = Array.isArray(body.courseIds) ? body.courseIds.filter((value: unknown) => id(value)).map((value: unknown) => id(value)!) : []
-      const courseNames = Array.isArray(body.courseNames) ? body.courseNames.map((value: unknown) => text(value)).filter(Boolean) : []
+      const requestedCourseNames = Array.isArray(body.courseNames) ? body.courseNames.map((value: unknown) => text(value)).filter(Boolean) : []
+      const selectedCourses = courseIds.length ? await Course.find({ _id: { $in: courseIds } }).select('name').lean() : []
+      const courseNames = requestedCourseNames.length ? requestedCourseNames : selectedCourses.map((course: any) => course.name)
       if (!fullName || !ugr || !campus || (phone && !/^09\d{8}$/.test(phone))) return error('Full name, UGR, campus, and a valid Ethiopian phone number are required.')
       if (await Student.exists({ ugr })) return error('A student with this UGR already exists.', 409)
       const user = await User.create({ name: fullName, email: `${ugr.toLowerCase()}@attendly.local`, role: 'STUDENT' })
