@@ -4,12 +4,12 @@ export default async function LecturerRoute({ params }: { params: Promise<{ slug
   const { slug = [] } = await params
   const section = slug[0] || 'overview'
   const detail = slug[1]
-  const allowed = ['overview', 'attendance', 'courses', 'students', 'classrooms', 'qr-codes', 'reports', 'announcements']
+  const allowed = ['overview', 'attendance', 'courses', 'students', 'classrooms', 'qr-codes', 'reports', 'announcements', 'notifications']
   return <LecturerDashboard section={allowed.includes(section) ? section : 'not-found'} detail={detail} />
 }
 
 export function generateStaticParams() {
-  return ['overview', 'attendance', 'courses', 'students', 'classrooms', 'qr-codes', 'reports', 'announcements'].map((slug) => ({ slug: [slug] }))
+  return ['overview', 'attendance', 'courses', 'students', 'classrooms', 'qr-codes', 'reports', 'announcements', 'notifications'].map((slug) => ({ slug: [slug] }))
 }
 
 export const dynamicParams = true
