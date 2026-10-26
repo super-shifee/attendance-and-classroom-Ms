@@ -1,38 +1,24 @@
 import mongoose from 'mongoose'
 
+// This script is intentionally opt-in; it only creates records when an administrator runs it.
 const uri = process.env.MONGODB_URI
 if (!uri) throw new Error('MONGODB_URI is not configured')
 
+const id = mongoose.Schema.Types.ObjectId
 const base = { timestamps: true }
-const userSchema = new mongoose.Schema({ name: String, email: String, role: String, passwordHash: String }, base)
-const lecturerSchema = new mongoose.Schema({ userId: mongoose.Schema.Types.ObjectId, fullName: String, staffId: String, campus: String }, base)
-const courseSchema = new mongoose.Schema({ code: String, name: String, lecturerId: mongoose.Schema.Types.ObjectId, studentIds: [mongoose.Schema.Types.ObjectId] }, base)
-const classroomSchema = new mongoose.Schema({ name: String, campus: String, latitude: Number, longitude: Number, radiusMeters: Number }, base)
-const User = mongoose.models.User || mongoose.model('User', userSchema)
-const Lecturer = mongoose.models.Lecturer || mongoose.model('Lecturer', lecturerSchema)
-const Course = mongoose.models.Course || mongoose.model('Course', courseSchema)
-const Classroom = mongoose.models.Classroom || mongoose.model('Classroom', classroomSchema)
+const User = mongoose.models.User || mongoose.model('User', new mongoose.Schema({ name: { type: String, required: true }, email: { type: String, required: true }, role: { type: String, enum: ['STUDENT', 'LECTURER', 'ADMIN'], required: true }, passwordHash: String }, base))
+const Lecturer = mongoose.models.Lecturer || mongoose.model('Lecturer', new mongoose.Schema({ userId: { type: id, ref: 'User', required: true }, fullName: { type: String, required: true }, staffId: { type: String, required: true }, campus: { type: String, required: true } }, base))
+const Course = mongoose.models.Course || mongoose.model('Course', new mongoose.Schema({ code: { type: String, required: true, uppercase: true }, name: { type: String, required: true }, lecturerId: { type: id, ref: 'Lecturer', required: true }, studentIds: [id] }, base))
+const Classroom = mongoose.models.Classroom || mongoose.model('Classroom', new mongoose.Schema({ name: { type: String, required: true }, campus: { type: String, required: true }, latitude: { type: Number, required: true }, longitude: { type: Number, required: true }, radiusMeters: { type: Number, default: 100, min: 10 } }, base))
 
 await mongoose.connect(uri, { bufferCommands: false })
-const user = await User.findOneAndUpdate(
-  { email: 'daniel.owusu@attendly.test' },
-  { $setOnInsert: { name: 'Dr. Daniel Owusu', email: 'daniel.owusu@attendly.test', role: 'LECTURER' } },
-  { upsert: true, new: true }
-)
-const lecturer = await Lecturer.findOneAndUpdate(
-  { staffId: 'DAN001' },
-  { $setOnInsert: { userId: user._id, fullName: 'Dr. Daniel Owusu', staffId: 'DAN001', campus: 'Main Campus' } },
-  { upsert: true, new: true }
-)
-const classroom = await Classroom.findOneAndUpdate(
-  { name: 'Room B204', campus: 'Main Campus' },
-  { $setOnInsert: { name: 'Room B204', campus: 'Main Campus', latitude: 5.6037, longitude: -0.187, radiusMeters: 100 } },
-  { upsert: true, new: true }
-)
-const course = await Course.findOneAndUpdate(
-  { code: 'CS301' },
-  { $setOnInsert: { code: 'CS301', name: 'Data Structures', lecturerId: lecturer._id, studentIds: [] } },
-  { upsert: true, new: true }
-)
-console.log(JSON.stringify({ database: mongoose.connection.name, insertedOrFound: { userId: user._id, lecturerId: lecturer._id, courseId: course._id, classroomId: classroom._id }, counts: { users: await User.countDocuments(), lecturers: await Lecturer.countDocuments(), courses: await Course.countDocuments(), classrooms: await Classroom.countDocuments() } }))
-await mongoose.disconnect()
+try {
+  const user = await User.findOne({ email: 'daniel.lecturer@attendly.local' }) || await User.create({ name: 'Dr. Daniel', email: 'daniel.lecturer@attendly.local', role: 'LECTURER' })
+  const lecturer = await Lecturer.findOne({ staffId: 'DAN001' }) || await Lecturer.create({ userId: user._id, fullName: 'Dr. Daniel', staffId: 'DAN001', campus: 'Main Campus' })
+  const classroom = await Classroom.findOne({ name: '204', campus: 'Main Campus' }) || await Classroom.create({ name: '204', campus: 'Main Campus', latitude: 5.6037, longitude: -0.187, radiusMeters: 100 })
+  const course = await Course.findOne({ code: '301' }) || await Course.create({ code: '301', name: 'Data Structure', lecturerId: lecturer._id, studentIds: [] })
+  const counts = { users: await User.countDocuments(), lecturers: await Lecturer.countDocuments(), courses: await Course.countDocuments(), classrooms: await Classroom.countDocuments() }
+  console.log(JSON.stringify({ database: mongoose.connection.name, records: { userId: String(user._id), lecturerId: String(lecturer._id), courseId: String(course._id), classroomId: String(classroom._id) }, counts }))
+} finally {
+  await mongoose.disconnect()
+}

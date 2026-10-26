@@ -1,5 +1,6 @@
 import { AttendanceSession, Classroom, Course, Lecturer } from '@/lib/models'
-import { createSessionSchema, error, json, lecturerId, requireDb } from '@/lib/attendance-api'
+import { createQr, createSessionSchema, error, json, lecturerId, requireDb } from '@/lib/attendance-api'
+import { PublicUrlConfigurationError, attendanceUrl } from '@/lib/public-url'
 import mongoose from 'mongoose'
 
 function validId(value: string) { return mongoose.Types.ObjectId.isValid(value) }
@@ -20,7 +21,39 @@ export async function POST(request: Request) {
   if (!lecturer) return error(`Lecturer not found for identifier ${input.lecturerId}.`, 404)
   if (!classroom) return error(`Classroom not found for identifier ${input.classroomId}.`, 404)
   if (String(course.lecturerId) !== String(lecturer._id)) return error('This lecturer is not assigned to the selected course.', 403)
-  try { const session = await AttendanceSession.create(input); return json({ session }, 201) } catch { return error('The attendance session could not be saved.', 500) }
+  let publicUrl: string
+  try {
+    publicUrl = attendanceUrl('validation-token', request)
+  } catch (cause) {
+    const message = cause instanceof PublicUrlConfigurationError ? cause.message : 'APP_URL is invalid.'
+    return error(`The production attendance URL is not configured. ${message} Set APP_URL to the public HTTPS domain.`, 503)
+  }
+  let session: any
+  try {
+    const startsAt = new Date()
+    const endsAt = new Date(startsAt.getTime() + input.durationMinutes * 60_000)
+    const expiresAt = new Date(endsAt)
+    session = await AttendanceSession.create({
+      courseId: input.courseId,
+      lecturerId: input.lecturerId,
+      classroomId: input.classroomId,
+      startsAt,
+      endsAt,
+      expiresAt,
+      gracePeriodMinutes: input.gracePeriodMinutes,
+      status: 'OPEN',
+    })
+    const savedSession = await AttendanceSession.findOne({ _id: session._id, status: 'OPEN' }).lean()
+    if (!savedSession) throw new Error('The attendance session could not be verified after saving.')
+    const token = await createQr(savedSession)
+    return json({ session: savedSession, token, url: attendanceUrl(token, request), expiresAt: savedSession.expiresAt, publicUrl }, 201)
+  } catch (cause) {
+    if (session?._id) {
+      await AttendanceSession.deleteOne({ _id: session._id, status: 'OPEN' }).catch(() => undefined)
+    }
+    console.error('[attendance] session creation failed', cause instanceof Error ? cause.message : cause)
+    return error('The attendance session and QR code could not be created.', 500)
+  }
 }
 
 export async function GET() {
@@ -32,12 +65,17 @@ export async function GET() {
       Lecturer.find().select('_id fullName staffId').sort({ fullName: 1 }).lean(),
       Classroom.find().select('_id name campus').sort({ name: 1 }).lean(),
     ])
-    const counts = { courses: courses.length, lecturers: lecturers.length, classrooms: classrooms.length }
-    console.info('[attendance] loaded session options', counts)
-    return json({ sessions, options: { courses, lecturers, classrooms }, counts })
+      const options = {
+        courses: courses.map((course: any) => ({ ...course, _id: String(course._id), lecturerId: course.lecturerId ? String(course.lecturerId) : undefined })),
+        lecturers: lecturers.map((lecturer: any) => ({ ...lecturer, _id: String(lecturer._id) })),
+        classrooms: classrooms.map((classroom: any) => ({ ...classroom, _id: String(classroom._id) })),
+      }
+      const counts = { courses: options.courses.length, lecturers: options.lecturers.length, classrooms: options.classrooms.length }
+    console.info('[attendance] loaded session options', { database: mongoose.connection.name, collections: { courses: Course.collection.name, lecturers: Lecturer.collection.name, classrooms: Classroom.collection.name }, counts })
+    return json({ sessions, options, counts })
   } catch (cause) {
     console.error('[attendance] failed to load session options', cause instanceof Error ? cause.message : cause)
-    return error('Attendance records could not be loaded from MongoDB.', 503)
+    return error('Course, lecturer, and classroom options could not be loaded from MongoDB.', 503)
   }
 }
 
