@@ -1,12 +1,12 @@
-import { AttendanceSession, Course, Classroom, Lecturer, User } from '@/lib/models'
+import { AttendanceSession, Course, Classroom, Lecturer, Student, User } from '@/lib/models'
 import { error, json, requireDb } from '@/lib/attendance-api'
 import mongoose from 'mongoose'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-type Resource = 'courses' | 'lecturers' | 'classrooms'
-const models = { courses: Course, lecturers: Lecturer, classrooms: Classroom } as const
+type Resource = 'courses' | 'lecturers' | 'classrooms' | 'students'
+const models = { courses: Course, lecturers: Lecturer, classrooms: Classroom, students: Student } as const
 
 function isResource(value: string): value is Resource { return value in models }
 function text(value: unknown) { return typeof value === 'string' ? value.trim() : '' }
@@ -17,8 +17,14 @@ export async function GET(request: Request, context: { params: Promise<{ resourc
   const { resource } = await context.params
   if (!isResource(resource)) return error('Unknown management resource.', 404)
   try {
-    const query = resource === 'courses' ? Course.find().populate('lecturerId', 'fullName staffId').sort({ code: 1 }) : resource === 'lecturers' ? Lecturer.find().sort({ fullName: 1 }) : Classroom.find().sort({ name: 1 })
+    const query = resource === 'courses' ? Course.find().populate('lecturerId', 'fullName staffId').sort({ code: 1 }) : resource === 'lecturers' ? Lecturer.find().sort({ fullName: 1 }) : resource === 'students' ? Student.find().sort({ fullName: 1 }) : Classroom.find().sort({ name: 1 })
     const records = await query.lean()
+    if (resource === 'students') {
+      const enrollments = await Course.find({ studentIds: { $exists: true, $ne: [] } }).select('code name studentIds').lean()
+      const byStudent = new Map<string, any[]>()
+      for (const course of enrollments) for (const studentId of course.studentIds ?? []) { const key = String(studentId); byStudent.set(key, [...(byStudent.get(key) ?? []), { _id: String(course._id), code: course.code, name: course.name }]) }
+      return json({ records: records.map((record: any) => ({ ...record, _id: String(record._id), userId: String(record.userId), courses: byStudent.get(String(record._id)) ?? [] })) })
+    }
     console.info('[management] loaded records', { database: mongoose.connection.name, resource, collection: models[resource].collection.name, count: records.length })
     return json({ records: records.map((record: any) => ({ ...record, _id: String(record._id), lecturerId: record.lecturerId && typeof record.lecturerId === 'object' ? { ...record.lecturerId, _id: String(record.lecturerId._id) } : record.lecturerId ? String(record.lecturerId) : record.lecturerId })) })
   } catch (cause) { console.error('[management] records query failed', { resource, message: cause instanceof Error ? cause.message : cause }); return error('Records could not be loaded from MongoDB.', 503) }
@@ -48,6 +54,17 @@ export async function PUT(request: Request, context: { params: Promise<{ resourc
       const record = await Lecturer.findByIdAndUpdate(recordId, { fullName, staffId, campus }, { new: true, runValidators: true }).lean()
       return record ? json({ record }) : error('Lecturer was not found.', 404)
     }
+    if (resource === 'students') {
+      const fullName = text(body.fullName), ugr = text(body.ugr).toUpperCase(), department = text(body.department) || 'Computer Science', campus = text(body.campus) || 'AU Woliso Campus', phone = text(body.phone)
+      const courseIds = Array.isArray(body.courseIds) ? body.courseIds.filter((value: unknown) => id(value)).map((value: unknown) => id(value)!) : []
+      if (!fullName || !ugr || !campus || (phone && !/^09\d{8}$/.test(phone))) return error('Full name, UGR, campus, and a valid Ethiopian phone number are required.')
+      if (await Student.exists({ ugr, _id: { $ne: recordId } })) return error('A student with this UGR already exists.', 409)
+      const record = await Student.findByIdAndUpdate(recordId, { fullName, ugr, department, campus, phone }, { new: true, runValidators: true }).lean()
+      if (!record) return error('Student was not found.', 404)
+      await Course.updateMany({ studentIds: recordId }, { $pull: { studentIds: recordId } })
+      if (courseIds.length) await Course.updateMany({ _id: { $in: courseIds } }, { $addToSet: { studentIds: recordId } })
+      return json({ record })
+    }
     const name = text(body.name), campus = text(body.campus), latitude = Number(body.latitude), longitude = Number(body.longitude), radiusMeters = Number(body.radiusMeters ?? 100)
     if (!name || !campus || !Number.isFinite(latitude) || !Number.isFinite(longitude) || !Number.isFinite(radiusMeters) || radiusMeters < 10) return error('Classroom name, campus, coordinates, and a radius of at least 10 meters are required.')
     if (await Classroom.exists({ name, campus, _id: { $ne: recordId } })) return error('This classroom already exists on the selected campus.', 409)
@@ -66,6 +83,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ reso
     if (resource === 'lecturers' && await Course.exists({ lecturerId: recordId })) return error('This lecturer owns courses and cannot be deleted.', 409)
     if (resource === 'courses' && await AttendanceSession.exists({ courseId: recordId })) return error('This course has attendance sessions and cannot be deleted.', 409)
     if (resource === 'classrooms' && await AttendanceSession.exists({ classroomId: recordId })) return error('This classroom has attendance sessions and cannot be deleted.', 409)
+    if (resource === 'students') await Course.updateMany({ studentIds: recordId }, { $pull: { studentIds: recordId } })
     const Model = models[resource]
     const record = await Model.findByIdAndDelete(recordId).lean()
     return record ? json({ deleted: true, id: recordId }) : error('Record was not found.', 404)
@@ -93,6 +111,16 @@ export async function POST(request: Request, context: { params: Promise<{ resour
       const email = `${staffId.toLowerCase()}@attendly.local`
       const user = await User.create({ name: fullName, email, role: 'LECTURER' })
       return json({ record: await Lecturer.create({ userId: user._id, fullName, staffId, campus }) }, 201)
+    }
+    if (resource === 'students') {
+      const fullName = text(body.fullName), ugr = text(body.ugr).toUpperCase(), department = text(body.department) || 'Computer Science', campus = text(body.campus) || 'AU Woliso Campus', phone = text(body.phone)
+      const courseIds = Array.isArray(body.courseIds) ? body.courseIds.filter((value: unknown) => id(value)).map((value: unknown) => id(value)!) : []
+      if (!fullName || !ugr || !campus || (phone && !/^09\d{8}$/.test(phone))) return error('Full name, UGR, campus, and a valid Ethiopian phone number are required.')
+      if (await Student.exists({ ugr })) return error('A student with this UGR already exists.', 409)
+      const user = await User.create({ name: fullName, email: `${ugr.toLowerCase()}@attendly.local`, role: 'STUDENT' })
+      const record = await Student.create({ userId: user._id, fullName, ugr, department, campus, phone })
+      if (courseIds.length) await Course.updateMany({ _id: { $in: courseIds } }, { $addToSet: { studentIds: record._id } })
+      return json({ record }, 201)
     }
     const name = text(body.name), campus = text(body.campus), latitude = Number(body.latitude), longitude = Number(body.longitude), radiusMeters = Number(body.radiusMeters ?? 100)
     if (!name || !campus || !Number.isFinite(latitude) || !Number.isFinite(longitude) || !Number.isFinite(radiusMeters) || radiusMeters < 10) return error('Classroom name, campus, coordinates, and a radius of at least 10 meters are required.')
