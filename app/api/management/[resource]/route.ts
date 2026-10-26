@@ -10,6 +10,15 @@ const models = { courses: Course, lecturers: Lecturer, classrooms: Classroom, st
 
 function isResource(value: string): value is Resource { return value in models }
 function text(value: unknown) { return typeof value === 'string' ? value.trim() : '' }
+function studentFields(body: any) {
+  return {
+    fullName: text(body.fullName ?? body.full_name ?? body.name),
+    ugr: text(body.ugr ?? body.UGR ?? body.studentId).toUpperCase(),
+    department: text(body.department ?? body.departmentName) || 'Computer Science',
+    campus: text(body.campus ?? body.campusName) || 'AU Woliso Campus',
+    phone: text(body.phone ?? body.phoneNumber ?? body.phone_number),
+  }
+}
 function id(value: unknown) { return typeof value === 'string' && mongoose.Types.ObjectId.isValid(value) ? value : null }
 
 export async function GET(request: Request, context: { params: Promise<{ resource: string }> }) {
@@ -55,7 +64,7 @@ export async function PUT(request: Request, context: { params: Promise<{ resourc
       return record ? json({ record }) : error('Lecturer was not found.', 404)
     }
     if (resource === 'students') {
-      const fullName = text(body.fullName), ugr = text(body.ugr).toUpperCase(), department = text(body.department) || 'Computer Science', campus = text(body.campus) || 'AU Woliso Campus', phone = text(body.phone)
+      const { fullName, ugr, department, campus, phone } = studentFields(body)
       const courseIds = Array.isArray(body.courseIds) ? body.courseIds.filter((value: unknown) => id(value)).map((value: unknown) => id(value)!) : []
       if (!fullName || !ugr || !campus || (phone && !/^09\d{8}$/.test(phone))) return error('Full name, UGR, campus, and a valid Ethiopian phone number are required.')
       if (await Student.exists({ ugr, _id: { $ne: recordId } })) return error('A student with this UGR already exists.', 409)
@@ -113,7 +122,7 @@ export async function POST(request: Request, context: { params: Promise<{ resour
       return json({ record: await Lecturer.create({ userId: user._id, fullName, staffId, campus }) }, 201)
     }
     if (resource === 'students') {
-      const fullName = text(body.fullName), ugr = text(body.ugr).toUpperCase(), department = text(body.department) || 'Computer Science', campus = text(body.campus) || 'AU Woliso Campus', phone = text(body.phone)
+      const { fullName, ugr, department, campus, phone } = studentFields(body)
       const courseIds = Array.isArray(body.courseIds) ? body.courseIds.filter((value: unknown) => id(value)).map((value: unknown) => id(value)!) : []
       if (!fullName || !ugr || !campus || (phone && !/^09\d{8}$/.test(phone))) return error('Full name, UGR, campus, and a valid Ethiopian phone number are required.')
       if (await Student.exists({ ugr })) return error('A student with this UGR already exists.', 409)

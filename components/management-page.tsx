@@ -44,7 +44,17 @@ export default function ManagementPage({ resource }: { resource: Resource }) {
   const reset = () => { setEditing(null); setForm({}); setMessage(''); setErrorMessage('') }
   async function submit(event: React.FormEvent) {
     event.preventDefault(); setSaving(true); setMessage(''); setErrorMessage('')
-    try { const response = await fetch(`/api/management/${resource}`, { method: editing ? 'PUT' : 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(resource === 'students' ? { ...form, id: editing, courseIds: (form.courseIds || '').split(',').filter(Boolean) } : editing ? { ...form, id: editing } : form) }); const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Could not save record.'); setMessage(editing ? 'Changes saved to MongoDB.' : 'Record saved to MongoDB.'); reset(); await load() } catch (cause) { setErrorMessage(cause instanceof Error ? cause.message : 'Could not save record.') } finally { setSaving(false) }
+    try {
+      const payload = resource === 'students'
+        ? { id: editing ?? undefined, fullName: (form.fullName || '').trim(), ugr: (form.ugr || '').trim(), department: (form.department || 'Computer Science').trim(), campus: (form.campus || 'AU Woliso Campus').trim(), phone: (form.phone || '').trim(), courseIds: (form.courseIds || '').split(',').filter(Boolean) }
+        : editing ? { ...form, id: editing } : form
+      const response = await fetch(`/api/management/${resource}`, { method: editing ? 'PUT' : 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Could not save record.')
+      setMessage(editing ? 'Changes saved to MongoDB.' : 'Record saved to MongoDB.')
+      reset()
+      await load()
+    } catch (cause) { setErrorMessage(cause instanceof Error ? cause.message : 'Could not save record.') } finally { setSaving(false) }
   }
   async function remove(record: RecordItem) {
     if (!window.confirm(`Delete ${displayName(record)}?`)) return
