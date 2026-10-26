@@ -36,16 +36,20 @@ export default function StudentAttendancePage({ params, searchParams, initialTok
 
     tokenPromise.then((value) => {
       if (cancelled) return
-      if (!value) {
+      const browserToken = typeof window !== 'undefined'
+        ? window.location.pathname.split('/').filter(Boolean).at(-1) || new URLSearchParams(window.location.search).get('token') || ''
+        : ''
+      const resolvedToken = value || browserToken
+      if (!resolvedToken) {
         setError('Invalid attendance link. Please scan the QR code provided by your instructor.')
         setLoading(false)
         return
       }
-      setToken(value)
+      setToken(resolvedToken)
       fetch('/api/attendance/validate', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ token: value }),
+        body: JSON.stringify({ token: resolvedToken }),
       }).then(async (response) => {
         const data = await response.json()
         if (!response.ok) throw new Error(data.error || 'Attendance session is unavailable.')

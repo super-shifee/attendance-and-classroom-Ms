@@ -30,7 +30,19 @@ export async function POST(request: Request) {
   }
   let session: any
   try {
-    session = await AttendanceSession.create({ ...input, status: 'OPEN' })
+    const startsAt = new Date()
+    const endsAt = new Date(startsAt.getTime() + input.durationMinutes * 60_000)
+    const expiresAt = new Date(endsAt)
+    session = await AttendanceSession.create({
+      courseId: input.courseId,
+      lecturerId: input.lecturerId,
+      classroomId: input.classroomId,
+      startsAt,
+      endsAt,
+      expiresAt,
+      gracePeriodMinutes: input.gracePeriodMinutes,
+      status: 'OPEN',
+    })
     const savedSession = await AttendanceSession.findOne({ _id: session._id, status: 'OPEN' }).lean()
     if (!savedSession) throw new Error('The attendance session could not be verified after saving.')
     const token = await createQr(savedSession)
