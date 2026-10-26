@@ -6,9 +6,23 @@ import { z } from 'zod'
 export const json = (data: unknown, status = 200) => NextResponse.json(data, { status })
 export const error = (message: string, status = 400) => json({ error: message }, status)
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
+export const toTimestamp = (value: unknown) => value instanceof Date ? value.getTime() : new Date(String(value)).getTime()
 export const isExpired = (value: unknown, now = new Date()) => {
-  const timestamp = value instanceof Date ? value.getTime() : new Date(String(value)).getTime()
+  const timestamp = toTimestamp(value)
   return !Number.isFinite(timestamp) || now.getTime() > timestamp
+}
+
+export type SessionAvailability = 'ACTIVE' | 'EXPIRED' | 'NOT_STARTED' | 'INACTIVE' | 'MISSING_DATE'
+export function getSessionAvailability(session: any, now = new Date()): SessionAvailability {
+  if (!session) return 'INACTIVE'
+  const startsAt = toTimestamp(session.startsAt)
+  const endsAt = toTimestamp(session.endsAt)
+  const expiresAt = toTimestamp(session.expiresAt)
+  if (![startsAt, endsAt, expiresAt].every(Number.isFinite)) return 'MISSING_DATE'
+  if (session.status !== 'OPEN') return 'INACTIVE'
+  if (now.getTime() < startsAt) return 'NOT_STARTED'
+  if (now.getTime() > endsAt || now.getTime() > expiresAt) return 'EXPIRED'
+  return 'ACTIVE'
 }
 export const distanceMeters = (aLat: number, aLng: number, bLat: number, bLng: number) => { const r = 6371000; const p = Math.PI / 180; const a = 0.5 - Math.cos((bLat-aLat)*p)/2 + Math.cos(aLat*p)*Math.cos(bLat*p)*(1-Math.cos((bLng-aLng)*p))/2; return 2*r*Math.asin(Math.sqrt(a)) }
 export const objectIdSchema = z.string().regex(/^[a-f\d]{24}$/i, 'Identifier must be a 24-character MongoDB ObjectId')
@@ -25,7 +39,13 @@ export function lecturerId(request: Request) { return request.headers.get('x-lec
 
 export async function createQr(session: any) { const token = randomBytes(32).toString('base64url'); await QrToken.create({ tokenHash: hashToken(token), sessionId: session._id, courseId: session.courseId, lecturerId: session.lecturerId, classroomId: session.classroomId, expiresAt: session.expiresAt }); return token }
 
-export const createSessionSchema = z.object({ courseId: sessionIdSchema, lecturerId: sessionIdSchema, classroomId: sessionIdSchema, startsAt: z.coerce.date(), endsAt: z.coerce.date(), expiresAt: z.coerce.date(), gracePeriodMinutes: z.number().int().min(0).max(60).default(10) }).refine(v => v.endsAt > v.startsAt && v.expiresAt <= v.endsAt, { message: 'Session times are invalid' })
+export const createSessionSchema = z.object({
+  courseId: sessionIdSchema,
+  lecturerId: sessionIdSchema,
+  classroomId: sessionIdSchema,
+  durationMinutes: z.number().int().min(1).max(240),
+  gracePeriodMinutes: z.number().int().min(0).max(60).default(10),
+})
 export const submitSchema = z.object({ token: z.string().min(20), fullName: z.string().trim().min(2).max(120), ugr: z.string().trim().min(3).max(40), deviceInfo: z.string().max(300).optional() })
 
 const normalizeName = (value: string) => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
@@ -37,9 +57,15 @@ export async function submitAttendance(input: z.infer<typeof submitSchema>, requ
   const debug = (stage: string, details: Record<string, unknown> = {}) => console.info('[attendance] validation', { stage, database: 'configured', collection: 'students', ...details })
   debug('request received', { ugr: normalizeUgr(input.ugr), nameLength: input.fullName.trim().length })
   const qr = await QrToken.findOne({ tokenHash: hashToken(input.token), revokedAt: null }).lean(); if (!qr) { debug('qr not found'); return error('Invalid QR token', 401) }
-  const now = new Date(); if (isExpired(qr.expiresAt, now)) { debug('qr expired', { expiresAt: qr.expiresAt, now }); return error('This attendance QR code has expired. Please scan the latest QR code.', 410) }
-  const session = await AttendanceSession.findOne({ _id: qr.sessionId, status: 'OPEN' }).lean(); if (!session) { debug('session unavailable', { sessionId: String(qr.sessionId), found: false }); return error('Invalid QR code. Please scan the latest QR code.', 404) }
-  if (isExpired(session.expiresAt, now) || isExpired(session.endsAt, now) || now < new Date(session.startsAt)) { debug('session expired or unavailable', { sessionId: String(session._id), expiresAt: session.expiresAt, endsAt: session.endsAt, now }); return error('This attendance QR code has expired. Please scan the latest QR code.', 410) }
+  const now = new Date(); if (isExpired(qr.expiresAt, now)) { debug('qr expired', { reason: 'QR_EXPIRED', sessionId: String(qr.sessionId), expiresAt: qr.expiresAt, now: now.toISOString() }); return error('This attendance QR code has expired. Please scan the latest QR code.', 410) }
+  const session = await AttendanceSession.findById(qr.sessionId).lean(); if (!session) { debug('session unavailable', { reason: 'SESSION_MISSING', sessionId: String(qr.sessionId) }); return error('This attendance session no longer exists.', 404) }
+  const availability = getSessionAvailability(session, now)
+  debug('session inspected', { sessionId: String(session._id), sessionStatus: session.status, availability, qrSessionId: String(qr.sessionId), startsAt: String(session.startsAt), endsAt: String(session.endsAt), expiresAt: String(session.expiresAt), now: now.toISOString() })
+  if (availability === 'INACTIVE') return error('This attendance session is inactive.', 409)
+  if (availability === 'NOT_STARTED') return error('This attendance session has not started yet.', 409)
+  if (availability === 'MISSING_DATE') return error('This attendance session has invalid timing data.', 503)
+  if (availability === 'EXPIRED') return error('This attendance QR code has expired. Please scan the latest QR code.', 410)
+  if (String(qr.courseId) !== String(session.courseId) || String(qr.lecturerId) !== String(session.lecturerId) || String(qr.classroomId) !== String(session.classroomId)) return error('This QR code does not belong to the attendance session.', 409)
   const normalizedInputUgr = normalizeUgr(input.ugr)
   const [students, course, lecturer, classroom] = await Promise.all([
     Student.find().select('_id fullName ugr').lean(),

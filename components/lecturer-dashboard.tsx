@@ -93,11 +93,9 @@ function QrDialog({ close }: { close: () => void }) {
       return
     }
     try {
-      const now = new Date()
-      const endsAt = new Date(now.getTime() + Number(duration) * 60000)
       const sessionResponse = await fetch('/api/attendance/sessions', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ courseId, lecturerId, classroomId, startsAt: now.toISOString(), endsAt: endsAt.toISOString(), expiresAt: endsAt.toISOString(), gracePeriodMinutes: 10 }),
+        body: JSON.stringify({ courseId, lecturerId, classroomId, durationMinutes: minutes, gracePeriodMinutes: 10 }),
       })
       const sessionData = await sessionResponse.json()
       if (!sessionResponse.ok) throw new Error(sessionData.error || 'Attendance session could not be created.')
