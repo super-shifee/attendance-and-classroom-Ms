@@ -44,7 +44,7 @@ export default function StudentRecords() {
 
   async function loadRecords() {
     const response = await fetch("/api/students", { cache: "no-store" });
-    const data = await response.json();
+    const data = await response.json().catch(() => ({}));
     if (!response.ok)
       throw new Error(data.error || "Could not load student records.");
     setRecords(data.records);
@@ -93,13 +93,16 @@ export default function StudentRecords() {
           body: JSON.stringify(form),
         },
       );
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok)
         throw new Error(data.error || "Could not save student record.");
-      await loadRecords();
+      const wasEditing = Boolean(editingId);
       clearForm();
       setMessage(
-        editingId ? "Student record updated." : "Student record saved.",
+        wasEditing ? "Student record updated." : "Student record saved.",
+      );
+      await loadRecords().catch(() =>
+        setError("Saved, but the records table could not be refreshed."),
       );
     } catch (cause) {
       setError(
