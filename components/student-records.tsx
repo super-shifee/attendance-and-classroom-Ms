@@ -42,12 +42,17 @@ export default function StudentRecords() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+
   async function loadRecords() {
     const response = await fetch("/api/students", { cache: "no-store" });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok)
+    if (!response.ok) {
+      setLoadFailed(true);
       throw new Error(data.error || "Could not load student records.");
-    setRecords(data.records);
+    }
+    setRecords(Array.isArray(data.records) ? data.records : []);
+    setLoadFailed(false);
     setLoading(false);
   }
 
@@ -118,13 +123,21 @@ export default function StudentRecords() {
   async function deleteRecord(id: string) {
     if (!window.confirm("Delete this student record?")) return;
     setError("");
-    const response = await fetch(`/api/students/${id}`, { method: "DELETE" });
-    const data = await response.json();
-    if (!response.ok) {
-      setError(data.error || "Could not delete student record.");
-      return;
+    try {
+      const response = await fetch(`/api/students/${id}`, { method: "DELETE" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setError(data.error || "Could not delete student record.");
+        return;
+      }
+      await loadRecords();
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not delete student record.",
+      );
     }
-    await loadRecords();
   }
 
   const visibleRecords = useMemo(
@@ -278,7 +291,7 @@ export default function StudentRecords() {
                     </div></td>
                   </tr>
                 ))}
-                {!loading && !visibleRecords.length && <tr><td colSpan={9} className="px-4 py-14 text-center"><div className="mx-auto max-w-xs"><p className="text-sm font-bold text-[#4e5063]">{query ? 'No matching students' : 'No students registered yet'}</p><p className="mt-1 text-xs leading-5 text-[#999baa]">{query ? 'Try a different name, UGR, or phone number.' : 'Registered students will appear here once they are saved.'}</p></div></td></tr>}
+                {!loading && !visibleRecords.length && <tr><td colSpan={9} className="px-4 py-14 text-center"><div className="mx-auto max-w-xs"><p className="text-sm font-bold text-[#4e5063]">{loadFailed ? 'Student records unavailable' : query ? 'No matching students' : 'No students registered yet'}</p><p className="mt-1 text-xs leading-5 text-[#999baa]">{loadFailed ? 'Records will load once the database connection (MONGODB_URI) is configured and reachable.' : query ? 'Try a different name, UGR, or phone number.' : 'Registered students will appear here once they are saved.'}</p></div></td></tr>}
               </tbody>
             </table>
           </div>

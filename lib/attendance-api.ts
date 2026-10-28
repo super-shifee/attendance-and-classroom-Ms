@@ -29,10 +29,10 @@ export const objectIdSchema = z.string().regex(/^[a-f\d]{24}$/i, 'Identifier mus
 export const sessionIdSchema = objectIdSchema
 export async function requireDb() {
   const configError = getMongoConfigError()
-  if (configError) return error('Database is not configured. Add MONGODB_URI to the server environment.', 503)
+  if (configError) return json({ error: configError.message, code: 'DATABASE_NOT_CONFIGURED', issue: configError.issue, requiredEnv: 'MONGODB_URI' }, 503)
   try { await connectDb(); return null } catch (cause) {
     console.error('[attendance] MongoDB connection failed', cause instanceof Error ? cause.message : cause)
-    return error('Database connection failed. Check MongoDB credentials, permissions, and network access.', 503)
+    return json({ error: 'Could not connect to MongoDB. Check the MONGODB_URI credentials and that MongoDB Atlas Network Access allows this server (e.g. 0.0.0.0/0 for Vercel).', code: 'DATABASE_UNREACHABLE', requiredEnv: 'MONGODB_URI' }, 503)
   }
 }
 export function lecturerId(request: Request) { return request.headers.get('x-lecturer-id') }

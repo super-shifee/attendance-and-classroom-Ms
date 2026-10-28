@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic'
 
 export async function GET() {
   const configError = getMongoConfigError()
-  if (configError) return json({ ok: false, status: 'missing_configuration', error: 'MONGODB_URI is not configured' }, 503)
+  if (configError) return json({ ok: false, status: 'missing_configuration', issue: configError.issue, requiredEnv: 'MONGODB_URI', error: configError.message }, 503)
 
   try {
     const connection = await connectDb()

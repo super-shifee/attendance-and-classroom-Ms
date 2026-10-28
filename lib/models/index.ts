@@ -33,9 +33,24 @@ const MONGODB_CONNECT_OPTIONS = {
   maxPoolSize: 10,
 }
 
-export function getMongoConfigError() {
-  return process.env.MONGODB_URI?.trim() ? null : new Error('MONGODB_URI is not configured')
+export type MongoConfigIssue = 'MISSING' | 'INVALID_SCHEME' | 'PLACEHOLDER'
+
+export class MongoConfigError extends Error {
+  constructor(public readonly issue: MongoConfigIssue, message: string) {
+    super(message)
+    this.name = 'MongoConfigError'
+  }
 }
+
+export function getMongoConfigError(): MongoConfigError | null {
+  const uri = process.env.MONGODB_URI?.trim().replace(/^['"]|['"]$/g, '')
+  if (!uri) return new MongoConfigError('MISSING', 'Database is not configured. Add MONGODB_URI (your MongoDB Atlas connection string) to the server environment variables.')
+  if (!/^mongodb(\+srv)?:\/\//i.test(uri)) return new MongoConfigError('INVALID_SCHEME', 'MONGODB_URI is invalid. It must start with "mongodb+srv://" or "mongodb://".')
+  if (/<[^>]+>/.test(uri)) return new MongoConfigError('PLACEHOLDER', 'MONGODB_URI still contains a placeholder such as <password>. Replace it with your real MongoDB Atlas credentials.')
+  return null
+}
+
+const mongoUri = () => process.env.MONGODB_URI!.trim().replace(/^['"]|['"]$/g, '')
 
 export async function connectDb() {
   const configError = getMongoConfigError()
@@ -46,7 +61,7 @@ export async function connectDb() {
     await globalThis.__attendanceMongo
     return mongoose.connection
   }
-  globalThis.__attendanceMongo ??= mongoose.connect(process.env.MONGODB_URI!.trim(), MONGODB_CONNECT_OPTIONS).catch((cause) => {
+  globalThis.__attendanceMongo ??= mongoose.connect(mongoUri(), MONGODB_CONNECT_OPTIONS).catch((cause) => {
     globalThis.__attendanceMongo = undefined
     throw cause
   })
