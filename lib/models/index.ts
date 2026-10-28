@@ -26,31 +26,58 @@ export const models = { User, Student, Lecturer, Course, Classroom, AttendanceSe
 
 export type AttendanceStatus = 'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED'
 
+export const MONGODB_DB_NAME = process.env.MONGODB_DB_NAME?.trim() || 'attendance_system'
+
+// dbName is set explicitly because Atlas connection strings usually omit the
+// database path, in which case the driver silently falls back to "test".
 const MONGODB_CONNECT_OPTIONS = {
+  dbName: MONGODB_DB_NAME,
   bufferCommands: false,
-  serverSelectionTimeoutMS: 8_000,
-  connectTimeoutMS: 8_000,
+  serverSelectionTimeoutMS: 10_000,
+  connectTimeoutMS: 10_000,
   maxPoolSize: 10,
 }
 
-export function getMongoConfigError() {
-  return process.env.MONGODB_URI?.trim() ? null : new Error('MONGODB_URI is not configured')
+export type MongoFailureKind = 'missing_configuration' | 'invalid_uri' | 'auth_failed' | 'not_authorized' | 'dns_failed' | 'network_blocked' | 'unknown'
+
+export class MongoConfigError extends Error {
+  constructor(public kind: MongoFailureKind, message: string) { super(message); this.name = 'MongoConfigError' }
+}
+
+export function getMongoConfigError(): MongoConfigError | null {
+  const uri = process.env.MONGODB_URI?.trim()
+  if (!uri) return new MongoConfigError('missing_configuration', 'MONGODB_URI is not set in the server environment.')
+  if (!/^mongodb(\+srv)?:\/\//.test(uri)) return new MongoConfigError('invalid_uri', 'MONGODB_URI must start with mongodb+srv:// or mongodb://.')
+  if (/<[^>]*password[^>]*>/i.test(uri)) return new MongoConfigError('invalid_uri', 'MONGODB_URI still contains the <db_password> placeholder. Replace it with the real database user password.')
+  return null
+}
+
+export function describeMongoError(cause: unknown): { kind: MongoFailureKind; message: string } {
+  if (cause instanceof MongoConfigError) return { kind: cause.kind, message: cause.message }
+  const err = cause as { name?: string; code?: number; codeName?: string; message?: string } | undefined
+  const text = `${err?.name ?? ''} ${err?.codeName ?? ''} ${err?.message ?? ''}`
+  if (err?.name === 'MongoParseError' || /unescaped|URI must|Invalid scheme|malformed/i.test(text)) return { kind: 'invalid_uri', message: 'MONGODB_URI is malformed. URL-encode special characters in the password (for example @ becomes %40, # becomes %23).' }
+  if (err?.code === 18 || err?.code === 8000 || /bad auth|Authentication failed|AuthenticationFailed/i.test(text)) return { kind: 'auth_failed', message: 'MongoDB rejected the username or password. Verify the database user in Atlas → Database Access and the password in MONGODB_URI.' }
+  if (err?.code === 13 || /not authorized|Unauthorized/i.test(text)) return { kind: 'not_authorized', message: `The database user lacks permission on "${MONGODB_DB_NAME}". Grant it readWrite in Atlas → Database Access.` }
+  if (/ENOTFOUND|querySrv|EREFUSED|getaddrinfo/i.test(text)) return { kind: 'dns_failed', message: 'The MongoDB cluster hostname could not be resolved. Check the hostname in MONGODB_URI.' }
+  if (err?.name === 'MongoServerSelectionError' || /ETIMEDOUT|ECONNREFUSED|Server selection timed out|whitelist|allowlist/i.test(text) || /\bIP\b/.test(text)) return { kind: 'network_blocked', message: 'Could not reach the MongoDB cluster. In Atlas → Network Access, allow 0.0.0.0/0 so Vercel servers can connect.' }
+  return { kind: 'unknown', message: 'MongoDB request failed.' }
 }
 
 export async function connectDb() {
   const configError = getMongoConfigError()
   if (configError) throw configError
   if (mongoose.connection.readyState === 1) return mongoose.connection
-  if (mongoose.connection.readyState === 0) globalThis.__attendanceMongo = undefined
-  if (mongoose.connection.readyState === 2 && globalThis.__attendanceMongo) {
-    await globalThis.__attendanceMongo
-    return mongoose.connection
-  }
   globalThis.__attendanceMongo ??= mongoose.connect(process.env.MONGODB_URI!.trim(), MONGODB_CONNECT_OPTIONS).catch((cause) => {
     globalThis.__attendanceMongo = undefined
     throw cause
   })
-  await globalThis.__attendanceMongo
+  try {
+    await globalThis.__attendanceMongo
+  } catch (cause) {
+    globalThis.__attendanceMongo = undefined
+    throw cause
+  }
   return mongoose.connection
 }
 

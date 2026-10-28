@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { NextResponse } from 'next/server'
-import { AttendanceRecord, AttendanceSession, Classroom, Course, Lecturer, QrToken, Student, connectDb, getMongoConfigError } from '@/lib/models'
+import { AttendanceRecord, AttendanceSession, Classroom, Course, Lecturer, QrToken, Student, connectDb, describeMongoError, getMongoConfigError } from '@/lib/models'
 import { z } from 'zod'
 
 export const json = (data: unknown, status = 200) => NextResponse.json(data, { status })
@@ -29,11 +29,21 @@ export const objectIdSchema = z.string().regex(/^[a-f\d]{24}$/i, 'Identifier mus
 export const sessionIdSchema = objectIdSchema
 export async function requireDb() {
   const configError = getMongoConfigError()
-  if (configError) return error('Database is not configured. Add MONGODB_URI to the server environment.', 503)
-  try { await connectDb(); return null } catch (cause) {
-    console.error('[attendance] MongoDB connection failed', cause instanceof Error ? cause.message : cause)
-    return error('Database connection failed. Check MongoDB credentials, permissions, and network access.', 503)
+  if (configError) {
+    console.error('[mongodb] configuration error:', configError.kind)
+    return json({ error: configError.kind === 'missing_configuration' ? 'Database is not configured. Add MONGODB_URI to the server environment.' : configError.message, code: configError.kind }, 503)
   }
+  try { await connectDb(); return null } catch (cause) {
+    const { kind, message } = describeMongoError(cause)
+    console.error('[mongodb] connection failed:', kind, cause instanceof Error ? cause.name : '')
+    return json({ error: message, code: kind }, 503)
+  }
+}
+
+export function dbFailure(cause: unknown, fallback: string, status = 500) {
+  const { kind, message } = describeMongoError(cause)
+  console.error('[mongodb] operation failed:', kind, cause instanceof Error ? `${cause.name}: ${cause.message}` : cause)
+  return json({ error: kind === 'unknown' ? fallback : message, code: kind }, kind === 'unknown' ? status : 503)
 }
 export function lecturerId(request: Request) { return request.headers.get('x-lecturer-id') }
 
