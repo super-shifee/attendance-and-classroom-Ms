@@ -34,7 +34,12 @@ export async function POST(request: Request) {
     if (await Student.exists({ ugr })) return error('That UGR is already registered.', 409)
     if (input.courseId && !await Course.exists({ _id: input.courseId })) return error('The selected course does not exist.', 404)
     const email = `${ugr.toLowerCase().replace(/[^a-z0-9]+/g, '.')}@student.attendly.local`
-    const user = await User.create({ name: normalizeName(input.fullName), email, role: 'STUDENT' })
+    // Reuse an orphaned student account (e.g. left by an earlier delete) instead of failing on the unique email.
+    const user = await User.findOneAndUpdate(
+      { email, role: 'STUDENT' },
+      { $set: { name: normalizeName(input.fullName) }, $setOnInsert: { email, role: 'STUDENT' } },
+      { upsert: true, returnDocument: 'after' },
+    )
     userId = user._id
     const phoneNumber = input.phoneNumber.trim()
     const student = await Student.create({ userId: user._id, fullName: input.fullName.trim().replace(/\s+/g, ' '), ugr, department: input.department, campus: input.campus.trim(), phoneNumber, phone: phoneNumber, registeredCourses: input.registeredCourses })

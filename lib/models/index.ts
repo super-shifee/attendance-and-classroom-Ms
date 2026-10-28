@@ -52,16 +52,32 @@ export function getMongoConfigError(): MongoConfigError | null {
 
 const mongoUri = () => process.env.MONGODB_URI!.trim().replace(/^['"]|['"]$/g, '')
 
+const DEFAULT_DB_NAME = 'attendance_system'
+
+// Atlas "Connect" strings usually omit the database path, which makes the driver
+// silently use the "test" database. Pin an explicit database unless the URI names one.
+function resolveDbName(uri: string) {
+  const explicit = process.env.MONGODB_DB?.trim()
+  if (explicit) return explicit
+  const path = uri.replace(/^mongodb(\+srv)?:\/\/[^/]+/i, '').split('?')[0].replace(/^\//, '')
+  return path ? decodeURIComponent(path) : DEFAULT_DB_NAME
+}
+
 export async function connectDb() {
   const configError = getMongoConfigError()
   if (configError) throw configError
-  if (mongoose.connection.readyState === 1) return mongoose.connection
-  if (mongoose.connection.readyState === 0) globalThis.__attendanceMongo = undefined
-  if (mongoose.connection.readyState === 2 && globalThis.__attendanceMongo) {
+  const connection = mongoose.connection
+  if (connection.readyState === 1) return connection
+  if (connection.readyState === 2 && globalThis.__attendanceMongo) {
     await globalThis.__attendanceMongo
-    return mongoose.connection
+    return connection
   }
-  globalThis.__attendanceMongo ??= mongoose.connect(mongoUri(), MONGODB_CONNECT_OPTIONS).catch((cause) => {
+  if (connection.readyState === 3) {
+    await new Promise<void>((resolve) => connection.once('disconnected', () => resolve()))
+  }
+  if (connection.readyState === 0) globalThis.__attendanceMongo = undefined
+  const uri = mongoUri()
+  globalThis.__attendanceMongo ??= mongoose.connect(uri, { ...MONGODB_CONNECT_OPTIONS, dbName: resolveDbName(uri) }).catch((cause) => {
     globalThis.__attendanceMongo = undefined
     throw cause
   })

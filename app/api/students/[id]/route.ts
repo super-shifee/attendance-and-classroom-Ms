@@ -1,4 +1,4 @@
-import { Student } from '@/lib/models'
+import { Course, Student, User } from '@/lib/models'
 import { error, json, normalizeUgr, requireDb } from '@/lib/attendance-api'
 import { studentInput } from '@/lib/student-input'
 import mongoose from 'mongoose'
@@ -27,7 +27,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const record = await Student.findByIdAndUpdate(
       id,
       { $set: { fullName: input.fullName.trim().replace(/\s+/g, ' '), ugr, department: input.department, campus: input.campus.trim(), phoneNumber, phone: phoneNumber, registeredCourses: input.registeredCourses } },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).select(recordFields).lean()
     if (!record) return error('Student record not found.', 404)
     return json({ record })
@@ -46,6 +46,10 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   try {
     const record = await Student.findByIdAndDelete(id)
     if (!record) return error('Student record not found.', 404)
+    await Promise.all([
+      record.userId ? User.deleteOne({ _id: record.userId, role: 'STUDENT' }) : null,
+      Course.updateMany({ studentIds: record._id }, { $pull: { studentIds: record._id } }),
+    ])
     return json({ ok: true })
   } catch (cause) {
     console.error('[students] delete failed', cause instanceof Error ? cause.message : cause)
