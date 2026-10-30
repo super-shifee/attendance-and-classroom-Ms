@@ -1,2 +1,14 @@
-import { submitAttendance, submitSchema, error, requireDb } from '@/lib/attendance-api'
-export async function POST(request: Request) { const unavailable = await requireDb(); if (unavailable) return unavailable; try { const body = await request.json(); const parsed = submitSchema.safeParse(body); if (!parsed.success) return error(parsed.error.issues[0]?.message ?? 'Invalid attendance request'); return await submitAttendance(parsed.data, request) } catch (cause: any) { if (cause instanceof SyntaxError) return error('Invalid JSON request.', 400); return error('Unable to record attendance. The database record was not saved.', 500) } }
+import { error, readJson, submitAttendance, submitSchema, withDb } from '@/lib/attendance-api'
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
+
+export async function POST(request: Request) {
+  return withDb('Unable to record attendance. The database record was not saved.', async () => {
+    const read = await readJson(request)
+    if (!read.ok) return read.response
+    const parsed = submitSchema.safeParse(read.body)
+    if (!parsed.success) return error(parsed.error.issues[0]?.message ?? 'Invalid attendance request')
+    return submitAttendance(parsed.data, request)
+  })
+}

@@ -30,15 +30,43 @@ export const MONGODB_DB_NAME = process.env.MONGODB_DB_NAME?.trim() || 'attendanc
 
 // dbName is set explicitly because Atlas connection strings usually omit the
 // database path, in which case the driver silently falls back to "test".
+// bufferCommands is off so queries fail fast with a real error instead of
+// hanging until the function times out when the cluster is unreachable.
+// minPoolSize 0 + maxIdleTimeMS let idle serverless instances release sockets,
+// which keeps Atlas under its connection limit as Vercel scales out.
 const MONGODB_CONNECT_OPTIONS = {
   dbName: MONGODB_DB_NAME,
   bufferCommands: false,
-  serverSelectionTimeoutMS: 10_000,
+  serverSelectionTimeoutMS: 5_000,
   connectTimeoutMS: 10_000,
+  socketTimeoutMS: 30_000,
   maxPoolSize: 10,
+  minPoolSize: 0,
+  maxIdleTimeMS: 30_000,
+  retryWrites: true,
+  retryReads: true,
+  appName: 'attendance-system',
 }
 
-export type MongoFailureKind = 'missing_configuration' | 'invalid_uri' | 'auth_failed' | 'not_authorized' | 'dns_failed' | 'network_blocked' | 'unknown'
+const CONNECT_MAX_ATTEMPTS = 3
+const CONNECT_RETRY_BASE_MS = 300
+
+// Reject query filters on fields that are not in the schema instead of
+// silently matching everything.
+mongoose.set('strictQuery', true)
+
+export type MongoFailureKind = 'missing_configuration' | 'invalid_uri' | 'auth_failed' | 'not_authorized' | 'dns_failed' | 'network_blocked' | 'invalid_input' | 'unknown'
+
+const TRANSIENT_KINDS: ReadonlySet<MongoFailureKind> = new Set(['network_blocked', 'dns_failed'])
+export const isTransientMongoFailure = (kind: MongoFailureKind) => TRANSIENT_KINDS.has(kind)
+
+const READY_STATES = ['disconnected', 'connected', 'connecting', 'disconnecting'] as const
+export const connectionState = () => READY_STATES[mongoose.connection.readyState] ?? 'unknown'
+
+export function redactMongoHost(uri: string | undefined) {
+  if (!uri) return 'unset'
+  try { return new URL(uri.trim()).hostname || 'unparseable' } catch { return 'unparseable' }
+}
 
 export class MongoConfigError extends Error {
   constructor(public kind: MongoFailureKind, message: string) { super(message); this.name = 'MongoConfigError' }
@@ -55,6 +83,9 @@ export function getMongoConfigError(): MongoConfigError | null {
 export function describeMongoError(cause: unknown): { kind: MongoFailureKind; message: string } {
   if (cause instanceof MongoConfigError) return { kind: cause.kind, message: cause.message }
   const err = cause as { name?: string; code?: number; codeName?: string; message?: string } | undefined
+  if (err?.name === 'CastError') return { kind: 'invalid_input', message: 'One of the supplied identifiers or values has an invalid format.' }
+  if (err?.name === 'ValidationError') return { kind: 'invalid_input', message: 'The submitted data failed validation.' }
+  if (err?.name === 'StrictModeError') return { kind: 'invalid_input', message: 'The request referenced an unknown field.' }
   const text = `${err?.name ?? ''} ${err?.codeName ?? ''} ${err?.message ?? ''}`
   if (err?.name === 'MongoParseError' || /unescaped|URI must|Invalid scheme|malformed/i.test(text)) return { kind: 'invalid_uri', message: 'MONGODB_URI is malformed. URL-encode special characters in the password (for example @ becomes %40, # becomes %23).' }
   if (err?.code === 18 || err?.code === 8000 || /bad auth|Authentication failed|AuthenticationFailed/i.test(text)) return { kind: 'auth_failed', message: 'MongoDB rejected the username or password. Verify the database user in Atlas → Database Access and the password in MONGODB_URI.' }
@@ -64,14 +95,65 @@ export function describeMongoError(cause: unknown): { kind: MongoFailureKind; me
   return { kind: 'unknown', message: 'MongoDB request failed.' }
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// Listeners are attached once per process; the global flag survives Next.js
+// dev hot reloads, which would otherwise stack duplicate listeners.
+function registerConnectionListeners() {
+  if (globalThis.__attendanceMongoListeners) return
+  globalThis.__attendanceMongoListeners = true
+  const connection = mongoose.connection
+  connection.on('connected', () => console.info('[mongodb] connected', { host: connection.host, database: connection.name }))
+  connection.on('reconnected', () => console.info('[mongodb] reconnected', { host: connection.host }))
+  connection.on('disconnected', () => {
+    console.warn('[mongodb] disconnected; the next request will reconnect')
+    globalThis.__attendanceMongo = undefined
+  })
+  connection.on('error', (cause) => console.error('[mongodb] connection error:', describeMongoError(cause).kind, cause instanceof Error ? cause.name : ''))
+}
+
+async function openConnection(uri: string) {
+  let lastError: unknown
+  for (let attempt = 1; attempt <= CONNECT_MAX_ATTEMPTS; attempt++) {
+    const started = Date.now()
+    try {
+      const instance = await mongoose.connect(uri, MONGODB_CONNECT_OPTIONS)
+      try {
+        const { attachDatabasePool } = await import('@vercel/functions')
+        attachDatabasePool(instance.connection.getClient())
+      } catch (cause) {
+        console.warn('[mongodb] could not attach pool to Vercel lifecycle:', cause instanceof Error ? cause.message : cause)
+      }
+      console.info('[mongodb] connection established', { attempt, latencyMs: Date.now() - started, host: redactMongoHost(uri), database: MONGODB_DB_NAME })
+      return instance
+    } catch (cause) {
+      lastError = cause
+      const { kind } = describeMongoError(cause)
+      console.error('[mongodb] connect attempt failed', { attempt, maxAttempts: CONNECT_MAX_ATTEMPTS, kind, error: cause instanceof Error ? cause.name : 'unknown', host: redactMongoHost(uri) })
+      await mongoose.disconnect().catch(() => undefined)
+      if (!isTransientMongoFailure(kind) || attempt === CONNECT_MAX_ATTEMPTS) break
+      await sleep(CONNECT_RETRY_BASE_MS * 3 ** (attempt - 1))
+    }
+  }
+  throw lastError
+}
+
+/**
+ * Returns the shared Mongoose connection, creating it at most once per
+ * serverless instance. Concurrent callers await the same in-flight promise,
+ * so a burst of requests never opens duplicate pools.
+ */
 export async function connectDb() {
   const configError = getMongoConfigError()
   if (configError) throw configError
   if (mongoose.connection.readyState === 1) return mongoose.connection
-  globalThis.__attendanceMongo ??= mongoose.connect(process.env.MONGODB_URI!.trim(), MONGODB_CONNECT_OPTIONS).catch((cause) => {
-    globalThis.__attendanceMongo = undefined
-    throw cause
-  })
+
+  // A previously resolved promise is useless once the driver has dropped the
+  // connection, so only reuse it while it is still connecting.
+  if (globalThis.__attendanceMongo && mongoose.connection.readyState !== 2) globalThis.__attendanceMongo = undefined
+
+  registerConnectionListeners()
+  globalThis.__attendanceMongo ??= openConnection(process.env.MONGODB_URI!.trim())
   try {
     await globalThis.__attendanceMongo
   } catch (cause) {
@@ -81,4 +163,7 @@ export async function connectDb() {
   return mongoose.connection
 }
 
-declare global { var __attendanceMongo: Promise<typeof mongoose> | undefined }
+declare global {
+  var __attendanceMongo: Promise<typeof mongoose> | undefined
+  var __attendanceMongoListeners: boolean | undefined
+}

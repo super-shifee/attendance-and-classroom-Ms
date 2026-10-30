@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { NextResponse } from 'next/server'
-import { AttendanceRecord, AttendanceSession, Classroom, Course, Lecturer, QrToken, Student, connectDb, describeMongoError, getMongoConfigError } from '@/lib/models'
+import { AttendanceRecord, AttendanceSession, Classroom, Course, Lecturer, QrToken, Student, connectDb, describeMongoError, getMongoConfigError, isTransientMongoFailure } from '@/lib/models'
 import { z } from 'zod'
 
 export const json = (data: unknown, status = 200) => NextResponse.json(data, { status })
@@ -36,14 +36,39 @@ export async function requireDb() {
   try { await connectDb(); return null } catch (cause) {
     const { kind, message } = describeMongoError(cause)
     console.error('[mongodb] connection failed:', kind, cause instanceof Error ? cause.name : '')
-    return json({ error: message, code: kind }, 503)
+    const retryable = isTransientMongoFailure(kind)
+    return NextResponse.json({ error: message, code: kind, retryable }, { status: 503, headers: retryable ? { 'Retry-After': '5' } : undefined })
   }
 }
 
 export function dbFailure(cause: unknown, fallback: string, status = 500) {
   const { kind, message } = describeMongoError(cause)
-  console.error('[mongodb] operation failed:', kind, cause instanceof Error ? `${cause.name}: ${cause.message}` : cause)
-  return json({ error: kind === 'unknown' ? fallback : message, code: kind }, kind === 'unknown' ? status : 503)
+  const log = kind === 'invalid_input' ? console.warn : console.error
+  log('[mongodb] operation failed:', kind, cause instanceof Error ? `${cause.name}: ${cause.message}` : cause)
+  if (kind === 'invalid_input') return json({ error: message, code: kind }, 400)
+  if (kind === 'unknown') return json({ error: fallback, code: kind }, status)
+  // 503 + Retry-After tells clients the failure is temporary and safe to retry.
+  return NextResponse.json({ error: message, code: kind, retryable: isTransientMongoFailure(kind) }, { status: 503, headers: isTransientMongoFailure(kind) ? { 'Retry-After': '5' } : undefined })
+}
+
+/**
+ * Connects to MongoDB, runs the handler, and converts any thrown error into a
+ * logged JSON response so a database failure is never silently swallowed or
+ * surfaced as an unlogged framework 500.
+ */
+export async function withDb(fallback: string, handler: () => Promise<Response>) {
+  const unavailable = await requireDb()
+  if (unavailable) return unavailable
+  try {
+    return await handler()
+  } catch (cause) {
+    if (cause instanceof SyntaxError) return error('Request body must be valid JSON.')
+    return dbFailure(cause, fallback)
+  }
+}
+
+export async function readJson(request: Request): Promise<{ ok: true; body: unknown } | { ok: false; response: Response }> {
+  try { return { ok: true, body: await request.json() } } catch { return { ok: false, response: error('Request body must be valid JSON.') } }
 }
 export function lecturerId(request: Request) { return request.headers.get('x-lecturer-id') }
 
