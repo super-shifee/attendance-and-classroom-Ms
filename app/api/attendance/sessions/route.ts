@@ -1,4 +1,5 @@
 import { AttendanceSession, Classroom, Course, Lecturer } from '@/lib/models'
+import { ensureRequiredCourses } from '@/lib/course-initialization'
 import { createQr, createSessionSchema, error, json, lecturerId, requireDb } from '@/lib/attendance-api'
 import { PublicUrlConfigurationError, attendanceUrl } from '@/lib/public-url'
 import mongoose from 'mongoose'
@@ -60,6 +61,7 @@ export async function POST(request: Request) {
 export async function GET() {
   const unavailable = await requireDb(); if (unavailable) return unavailable
   try {
+    await ensureRequiredCourses()
     const [sessions, courses, lecturers, classrooms] = await Promise.all([
       AttendanceSession.find({ status: 'OPEN' }).sort({ startsAt: 1 }).limit(50).lean(),
       Course.find().select('_id code name lecturerId').sort({ code: 1 }).lean(),
