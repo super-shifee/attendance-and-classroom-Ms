@@ -29,11 +29,9 @@ export async function GET(request: Request, context: { params: Promise<{ resourc
     const query = resource === 'courses' ? Course.find().populate('lecturerId', 'fullName staffId').sort({ code: 1 }) : resource === 'lecturers' ? Lecturer.find().sort({ fullName: 1 }) : resource === 'students' ? Student.find().sort({ fullName: 1 }) : Classroom.find().sort({ name: 1 })
     let records = await query.lean()
     if (resource === 'courses') {
-      const historical = await AttendanceSession.distinct('courseId')
-      const historicalIds = new Set(historical.map((value: unknown) => String(value)))
       records = records.filter((record: any) => {
-        const legacy = record.code === '301' || /^data structures?$/i.test(record.name.trim())
-        return !legacy || historicalIds.has(String(record._id))
+        const legacy = /^(CS)?301$/i.test(String(record.code ?? '').trim()) || /^data structures?$/i.test(String(record.name ?? '').trim())
+        return !legacy
       })
     }
     if (resource === 'students') {
@@ -79,7 +77,7 @@ export async function PUT(request: Request, context: { params: Promise<{ resourc
       const courseNames = requestedCourseNames.length ? requestedCourseNames : selectedCourses.map((course: any) => course.name)
       if (!fullName || !ugr || !campus || (phone && !/^09\d{8}$/.test(phone))) return error('Full name, UGR, campus, and a valid Ethiopian phone number are required.')
       if (await Student.exists({ ugr, _id: { $ne: recordId } })) return error('A student with this UGR already exists.', 409)
-      const record = await Student.findByIdAndUpdate(recordId, { fullName, ugr, department, campus, phone, registeredCourses: courseNames }, { new: true, runValidators: true }).lean()
+      const record = await Student.findByIdAndUpdate(recordId, { fullName, ugr, department, campus, phone, registeredCourses: courseNames, registeredCourseIds: courseIds }, { new: true, runValidators: true }).lean()
       if (!record) return error('Student was not found.', 404)
       await Course.updateMany({ studentIds: recordId }, { $pull: { studentIds: recordId } })
       if (courseIds.length) await Course.updateMany({ _id: { $in: courseIds } }, { $addToSet: { studentIds: recordId } })
@@ -141,7 +139,7 @@ export async function POST(request: Request, context: { params: Promise<{ resour
       if (!fullName || !ugr || !campus || (phone && !/^09\d{8}$/.test(phone))) return error('Full name, UGR, campus, and a valid Ethiopian phone number are required.')
       if (await Student.exists({ ugr })) return error('A student with this UGR already exists.', 409)
       const user = await User.create({ name: fullName, email: `${ugr.toLowerCase()}@attendly.local`, role: 'STUDENT' })
-      const record = await Student.create({ userId: user._id, fullName, ugr, department, campus, phone, registeredCourses: courseNames })
+      const record = await Student.create({ userId: user._id, fullName, ugr, department, campus, phone, registeredCourses: courseNames, registeredCourseIds: courseIds })
       if (courseIds.length) await Course.updateMany({ _id: { $in: courseIds } }, { $addToSet: { studentIds: record._id } })
       return json({ record }, 201)
     }
