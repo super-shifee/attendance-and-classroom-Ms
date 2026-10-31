@@ -72,11 +72,14 @@ function QrDialog({ close }: { close: () => void }) {
     setErrorMessage('')
     setQrDataUrl('')
     try {
+      const durationMinutes = Number(duration)
+      if (!courseId || !lecturerId || !classroomId) throw new Error('Select a course, lecturer, and classroom.')
+      if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 240) throw new Error('Duration must be a whole number between 1 and 240 minutes.')
       const now = new Date()
-      const endsAt = new Date(now.getTime() + Number(duration) * 60000)
+      const endsAt = new Date(now.getTime() + durationMinutes * 60000)
       const sessionResponse = await fetch('/api/attendance/sessions', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ courseId, lecturerId, classroomId, startsAt: now.toISOString(), endsAt: endsAt.toISOString(), expiresAt: endsAt.toISOString(), gracePeriodMinutes: 10 }),
+        body: JSON.stringify({ courseId, lecturerId, classroomId, durationMinutes, gracePeriodMinutes: 10 }),
       })
       const sessionData = await sessionResponse.json()
       if (!sessionResponse.ok) throw new Error(sessionData.error || 'Attendance session could not be created.')

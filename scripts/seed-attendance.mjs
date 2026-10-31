@@ -16,9 +16,25 @@ try {
   const user = await User.findOne({ email: 'daniel.lecturer@attendly.local' }) || await User.create({ name: 'Dr. Daniel', email: 'daniel.lecturer@attendly.local', role: 'LECTURER' })
   const lecturer = await Lecturer.findOne({ staffId: 'DAN001' }) || await Lecturer.create({ userId: user._id, fullName: 'Dr. Daniel', staffId: 'DAN001', campus: 'Main Campus' })
   const classroom = await Classroom.findOne({ name: '204', campus: 'Main Campus' }) || await Classroom.create({ name: '204', campus: 'Main Campus', latitude: 5.6037, longitude: -0.187, radiusMeters: 100 })
-  const course = await Course.findOne({ code: '301' }) || await Course.create({ code: '301', name: 'Data Structure', lecturerId: lecturer._id, studentIds: [] })
+  const registeredCourses = [
+    ['OPERATING-SYSTEM', 'Operating System'],
+    ['JAVA-PROGRAMMING', 'Java Programming'],
+    ['SOFTWARE-ENGINEERING', 'Software Engineering'],
+    ['AUTOMATA', 'Automata'],
+    ['MICROPROCESSOR', 'Microprocessor'],
+    ['DATABASE', 'Database'],
+    ['WEB-PROGRAMMING', 'Web Programming'],
+  ]
+  const courses = []
+  for (const [code, name] of registeredCourses) {
+    courses.push(await Course.findOneAndUpdate(
+      { code },
+      { $setOnInsert: { code, name, lecturerId: lecturer._id, studentIds: [] } },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    ))
+  }
   const counts = { users: await User.countDocuments(), lecturers: await Lecturer.countDocuments(), courses: await Course.countDocuments(), classrooms: await Classroom.countDocuments() }
-  console.log(JSON.stringify({ database: mongoose.connection.name, records: { userId: String(user._id), lecturerId: String(lecturer._id), courseId: String(course._id), classroomId: String(classroom._id) }, counts }))
+  console.log(JSON.stringify({ database: mongoose.connection.name, records: { userId: String(user._id), lecturerId: String(lecturer._id), courseIds: courses.map((course) => String(course._id)), classroomId: String(classroom._id) }, counts }))
 } finally {
   await mongoose.disconnect()
 }

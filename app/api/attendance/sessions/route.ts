@@ -65,8 +65,13 @@ export async function GET() {
       Lecturer.find().select('_id fullName staffId').sort({ fullName: 1 }).lean(),
       Classroom.find().select('_id name campus').sort({ name: 1 }).lean(),
     ])
+      const historicalCourseIds = new Set(sessions.map((session: any) => String(session.courseId)))
+      const visibleCourses = courses.filter((course: any) => {
+        const isLegacyDataStructures = course.code === '301' || course.name.trim().toLowerCase() === 'data structure' || course.name.trim().toLowerCase() === 'data structures'
+        return !isLegacyDataStructures || historicalCourseIds.has(String(course._id))
+      })
       const options = {
-        courses: courses.map((course: any) => ({ ...course, _id: String(course._id), lecturerId: course.lecturerId ? String(course.lecturerId) : undefined })),
+        courses: visibleCourses.map((course: any) => ({ ...course, _id: String(course._id), lecturerId: course.lecturerId ? String(course.lecturerId) : undefined })),
         lecturers: lecturers.map((lecturer: any) => ({ ...lecturer, _id: String(lecturer._id) })),
         classrooms: classrooms.map((classroom: any) => ({ ...classroom, _id: String(classroom._id) })),
       }
