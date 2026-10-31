@@ -27,7 +27,15 @@ export async function GET(request: Request, context: { params: Promise<{ resourc
   if (!isResource(resource)) return error('Unknown management resource.', 404)
   try {
     const query = resource === 'courses' ? Course.find().populate('lecturerId', 'fullName staffId').sort({ code: 1 }) : resource === 'lecturers' ? Lecturer.find().sort({ fullName: 1 }) : resource === 'students' ? Student.find().sort({ fullName: 1 }) : Classroom.find().sort({ name: 1 })
-    const records = await query.lean()
+    let records = await query.lean()
+    if (resource === 'courses') {
+      const historical = await AttendanceSession.distinct('courseId')
+      const historicalIds = new Set(historical.map((value: unknown) => String(value)))
+      records = records.filter((record: any) => {
+        const legacy = record.code === '301' || /^data structures?$/i.test(record.name.trim())
+        return !legacy || historicalIds.has(String(record._id))
+      })
+    }
     if (resource === 'students') {
       const enrollments = await Course.find({ studentIds: { $exists: true, $ne: [] } }).select('code name studentIds').lean()
       const byStudent = new Map<string, any[]>()
