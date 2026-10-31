@@ -7,7 +7,7 @@ const studentInput = z.object({ fullName: z.string().trim().min(2).max(120), ugr
 export async function GET() {
   const unavailable = await requireDb()
   if (unavailable) return unavailable
-  const records = await Student.find({}).sort({ createdAt: -1 }).select('fullName ugr department campus phoneNumber phone registeredCourses createdAt').lean()
+  const records = await Student.find({}).sort({ createdAt: -1 }).select('fullName ugr department campus phoneNumber phone registeredCourses registeredCourseIds createdAt').lean()
   return json({ records, students: records })
 }
 
@@ -26,10 +26,10 @@ export async function POST(request: Request) {
     const selectedCourses = await Course.find({ name: { $in: input.registeredCourses } }).select('_id name').lean()
     if (selectedCourses.length !== input.registeredCourses.length) return error('One or more selected courses do not exist in MongoDB.', 400)
     const student = await Student.create({ userId: user._id, fullName: input.fullName.trim().replace(/\s+/g, ' '), ugr, department: input.department, campus: input.campus.trim(), phoneNumber: input.phoneNumber.trim(), phone: input.phoneNumber.trim(), registeredCourses: selectedCourses.map((course: any) => course.name), registeredCourseIds: selectedCourses.map((course: any) => course._id) })
-    if (input.courseId) {
-      const course = await Course.findByIdAndUpdate(input.courseId, { $addToSet: { studentIds: student._id } }, { new: true }).lean()
-      if (!course) return error('Student was registered, but the selected course does not exist.', 400)
-    }
+    const courseIds = selectedCourses.map((course: any) => course._id)
+    if (input.courseId && !courseIds.some((courseId: any) => String(courseId) === input.courseId)) courseIds.push(input.courseId)
+    const updatedCourses = await Course.updateMany({ _id: { $in: courseIds } }, { $addToSet: { studentIds: student._id } })
+    if (updatedCourses.matchedCount !== courseIds.length) return error('Student was registered, but one or more selected courses do not exist.', 400)
     return json({ record: student, student }, 201)
   } catch (cause: any) {
     await Promise.allSettled([Student.deleteOne({ userId: user._id }), User.deleteOne({ _id: user._id })])
