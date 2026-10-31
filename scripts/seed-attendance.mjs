@@ -17,20 +17,42 @@ try {
   const user = await User.findOne({ email: 'daniel.lecturer@attendly.local' }) || await User.create({ name: 'Dr. Daniel', email: 'daniel.lecturer@attendly.local', role: 'LECTURER' })
   const lecturer = await Lecturer.findOne({ staffId: 'DAN001' }) || await Lecturer.create({ userId: user._id, fullName: 'Dr. Daniel', staffId: 'DAN001', campus: 'Main Campus' })
   const classroom = await Classroom.findOne({ name: '204', campus: 'Main Campus' }) || await Classroom.create({ name: '204', campus: 'Main Campus', latitude: 5.6037, longitude: -0.187, radiusMeters: 100 })
+  const lecturerSpecs = [
+    ['Pending Lecturer 01', 'lecturer01@pending.attendly.local', 'PENDING001'],
+    ['Pending Lecturer 02', 'lecturer02@pending.attendly.local', 'PENDING002'],
+    ['Pending Lecturer 03', 'lecturer03@pending.attendly.local', 'PENDING003'],
+    ['Pending Lecturer 04', 'lecturer04@pending.attendly.local', 'PENDING004'],
+    ['Pending Lecturer 05', 'lecturer05@pending.attendly.local', 'PENDING005'],
+    ['Pending Lecturer 06', 'lecturer06@pending.attendly.local', 'PENDING006'],
+    ['Pending Lecturer 07', 'lecturer07@pending.attendly.local', 'PENDING007'],
+  ]
+  const pendingLecturers = []
+  for (const [name, email, staffId] of lecturerSpecs) {
+    const pendingUser = await User.findOneAndUpdate(
+      { email },
+      { $setOnInsert: { name, email, role: 'LECTURER' } },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    )
+    pendingLecturers.push(await Lecturer.findOneAndUpdate(
+      { staffId },
+      { $setOnInsert: { userId: pendingUser._id, fullName: name, staffId, campus: 'Main Campus' } },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    ))
+  }
   const registeredCourses = [
-    ['OPERATING-SYSTEM', 'Operating System'],
-    ['JAVA-PROGRAMMING', 'Java Programming'],
-    ['SOFTWARE-ENGINEERING', 'Software Engineering'],
-    ['AUTOMATA', 'Automata'],
-    ['MICROPROCESSOR', 'Microprocessor'],
-    ['DATABASE', 'Database'],
-    ['WEB-PROGRAMMING', 'Web Programming'],
+    ['OPERATING-SYSTEM', 'Operating System', 0],
+    ['JAVA-PROGRAMMING', 'Java Programming', 1],
+    ['SOFTWARE-ENGINEERING', 'Software Engineering', 2],
+    ['AUTOMATA', 'Automata', 3],
+    ['MICROPROCESSOR', 'Microprocessor', 4],
+    ['DATABASE', 'Database', 5],
+    ['WEB-PROGRAMMING', 'Web Programming', 6],
   ]
   const courses = []
-  for (const [code, name] of registeredCourses) {
+  for (const [code, name, lecturerIndex] of registeredCourses) {
     courses.push(await Course.findOneAndUpdate(
       { code },
-      { $setOnInsert: { code, name, lecturerId: lecturer._id, studentIds: [] } },
+      { $set: { name, lecturerId: pendingLecturers[lecturerIndex]._id }, $setOnInsert: { studentIds: [] } },
       { upsert: true, new: true, setDefaultsOnInsert: true },
     ))
   }
