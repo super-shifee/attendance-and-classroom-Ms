@@ -14,45 +14,21 @@ const Student = mongoose.models.Student || mongoose.model('Student', new mongoos
 
 await mongoose.connect(uri, { bufferCommands: false })
 try {
-  const user = await User.findOne({ email: 'daniel.lecturer@attendly.local' }) || await User.create({ name: 'Dr. Daniel', email: 'daniel.lecturer@attendly.local', role: 'LECTURER' })
-  const lecturer = await Lecturer.findOne({ staffId: 'DAN001' }) || await Lecturer.create({ userId: user._id, fullName: 'Dr. Daniel', staffId: 'DAN001', campus: 'Main Campus' })
-  const classroom = await Classroom.findOne({ name: '204', campus: 'Main Campus' }) || await Classroom.create({ name: '204', campus: 'Main Campus', latitude: 5.6037, longitude: -0.187, radiusMeters: 100 })
-  const lecturerSpecs = [
-    ['Pending Lecturer 01', 'lecturer01@pending.attendly.local', 'PENDING001'],
-    ['Pending Lecturer 02', 'lecturer02@pending.attendly.local', 'PENDING002'],
-    ['Pending Lecturer 03', 'lecturer03@pending.attendly.local', 'PENDING003'],
-    ['Pending Lecturer 04', 'lecturer04@pending.attendly.local', 'PENDING004'],
-    ['Pending Lecturer 05', 'lecturer05@pending.attendly.local', 'PENDING005'],
-    ['Pending Lecturer 06', 'lecturer06@pending.attendly.local', 'PENDING006'],
-    ['Pending Lecturer 07', 'lecturer07@pending.attendly.local', 'PENDING007'],
-  ]
-  const pendingLecturers = []
-  for (const [name, email, staffId] of lecturerSpecs) {
-    const pendingUser = await User.findOneAndUpdate(
-      { email },
-      { $setOnInsert: { name, email, role: 'LECTURER' } },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
-    )
-    pendingLecturers.push(await Lecturer.findOneAndUpdate(
-      { staffId },
-      { $setOnInsert: { userId: pendingUser._id, fullName: name, staffId, campus: 'Main Campus' } },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
-    ))
-  }
+  const lecturers = await Lecturer.find().sort({ staffId: 1 })
+  if (!lecturers.length) throw new Error('No authorized lecturer exists. Create a lecturer in Course Management before seeding courses.')
   const registeredCourses = [
-    ['OPERATING-SYSTEM', 'Operating System', 0],
-    ['JAVA-PROGRAMMING', 'Java Programming', 1],
-    ['SOFTWARE-ENGINEERING', 'Software Engineering', 2],
-    ['AUTOMATA', 'Automata', 3],
-    ['MICROPROCESSOR', 'Microprocessor', 4],
-    ['DATABASE', 'Database', 5],
-    ['WEB-PROGRAMMING', 'Web Programming', 6],
+    ['OPERATING-SYSTEMS', 'Operating Systems', 0],
+    ['WEB-PROGRAMMING', 'Web Programming', 1],
+    ['JAVA-PROGRAMMING', 'Java Programming', 2],
+    ['SOFTWARE-ENGINEERING', 'Software Engineering', 3],
+    ['AUTOMATA-THEORY', 'Automata Theory', 4],
+    ['DATABASE-SYSTEMS', 'Database Systems', 5],
   ]
   const courses = []
   for (const [code, name, lecturerIndex] of registeredCourses) {
     courses.push(await Course.findOneAndUpdate(
       { code },
-      { $set: { name, lecturerId: pendingLecturers[lecturerIndex]._id }, $setOnInsert: { studentIds: [] } },
+      { $set: { name, lecturerId: lecturers[lecturerIndex % lecturers.length]._id }, $setOnInsert: { studentIds: [] } },
       { upsert: true, new: true, setDefaultsOnInsert: true },
     ))
   }
@@ -66,7 +42,7 @@ try {
     await Course.updateMany({ _id: { $in: courseIds } }, { $addToSet: { studentIds: student._id } })
   }
   const counts = { users: await User.countDocuments(), lecturers: await Lecturer.countDocuments(), students: await Student.countDocuments(), courses: await Course.countDocuments(), classrooms: await Classroom.countDocuments() }
-  console.log(JSON.stringify({ database: mongoose.connection.name, records: { userId: String(user._id), lecturerId: String(lecturer._id), courseIds: courses.map((course) => String(course._id)), classroomId: String(classroom._id) }, counts }))
+  console.log(JSON.stringify({ database: mongoose.connection.name, records: { courseIds: courses.map((course) => String(course._id)), lecturerIds: lecturers.map((lecturer) => String(lecturer._id)) }, counts }))
 } finally {
   await mongoose.disconnect()
 }

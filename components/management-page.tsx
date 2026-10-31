@@ -4,8 +4,6 @@ import { useEffect, useState, type ReactNode } from 'react'
 
 type Resource = 'courses' | 'lecturers' | 'classrooms' | 'students'
 type RecordItem = Record<string, any>
-const defaultCourses = ['Operating System', 'Java Programming', 'Software Engineering', 'Automata', 'Microprocessor', 'Database', 'Web Programming']
-
 const config = {
   courses: { title: 'My courses', subtitle: 'Manage courses available for attendance sessions.' },
   lecturers: { title: 'Lecturers', subtitle: 'Manage the lecturer records that own courses and sessions.' },
@@ -37,7 +35,7 @@ export default function ManagementPage({ resource }: { resource: Resource }) {
       if (!response.ok) throw new Error(data.error || 'Records could not be loaded.')
       setRecords(data.records || [])
       if (resource === 'courses' || resource === 'students') { const lecturerResponse = await fetch('/api/management/lecturers', { cache: 'no-store' }); const lecturerData = await lecturerResponse.json(); if (lecturerResponse.ok) setLecturers(lecturerData.records || []) }
-      if (resource === 'students') { const courseResponse = await fetch('/api/management/courses', { cache: 'no-store' }); const courseData = await courseResponse.json(); if (courseResponse.ok) { const existing = courseData.records || []; setCourses(defaultCourses.map((name, index) => existing.find((item: RecordItem) => item.name?.toLowerCase() === name.toLowerCase()) || ({ _id: `default-${index}`, code: `CS${index + 1}`, name }))) } else setCourses(defaultCourses.map((name, index) => ({ _id: `default-${index}`, code: `CS${index + 1}`, name }))) }
+      if (resource === 'students') { const courseResponse = await fetch('/api/management/courses', { cache: 'no-store' }); const courseData = await courseResponse.json(); if (!courseResponse.ok) throw new Error(courseData.error || 'Courses could not be loaded.'); setCourses(courseData.records || []) }
     } catch (cause) { setErrorMessage(cause instanceof Error ? cause.message : 'Records could not be loaded.') } finally { setLoading(false) }
   }
   useEffect(() => { void load() }, [resource])
