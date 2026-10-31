@@ -1,5 +1,6 @@
 import { AttendanceSession, Classroom, Course, Lecturer } from '@/lib/models'
 import { ensureRequiredCourses } from '@/lib/course-initialization'
+import { ensureDefaultLecturers } from '@/lib/lecturer-initialization'
 import { createQr, createSessionSchema, error, json, lecturerId, requireDb } from '@/lib/attendance-api'
 import { PublicUrlConfigurationError, attendanceUrl } from '@/lib/public-url'
 import mongoose from 'mongoose'
@@ -61,6 +62,7 @@ export async function POST(request: Request) {
 export async function GET() {
   const unavailable = await requireDb(); if (unavailable) return unavailable
   try {
+    await ensureDefaultLecturers()
     await ensureRequiredCourses()
     const [sessions, courses, lecturers, classrooms] = await Promise.all([
       AttendanceSession.find({ status: 'OPEN' }).sort({ startsAt: 1 }).limit(50).lean(),
@@ -74,9 +76,10 @@ export async function GET() {
         const isLegacyDataStructures = /^(CS)?301$/i.test(code) || /^data structures?$/i.test(name)
         return !isLegacyDataStructures
       })
+      const uniqueLecturers = lecturers.filter((lecturer: any, index: number, all: any[]) => all.findIndex((candidate) => String(candidate.fullName).trim().toLowerCase() === String(lecturer.fullName).trim().toLowerCase()) === index)
       const options = {
         courses: visibleCourses.map((course: any) => ({ ...course, _id: String(course._id), lecturerId: course.lecturerId ? String(course.lecturerId) : undefined })),
-        lecturers: lecturers.map((lecturer: any) => ({ ...lecturer, _id: String(lecturer._id) })),
+        lecturers: uniqueLecturers.map((lecturer: any) => ({ ...lecturer, _id: String(lecturer._id) })),
         classrooms: classrooms.map((classroom: any) => ({ ...classroom, _id: String(classroom._id) })),
       }
       const counts = { courses: options.courses.length, lecturers: options.lecturers.length, classrooms: options.classrooms.length }
