@@ -10,7 +10,7 @@ const id = (value: unknown) => typeof value === 'string' && mongoose.Types.Objec
 
 export async function GET() {
   const unavailable = await requireDb(); if (unavailable) return unavailable
-  try { return json({ records: await Student.find().select('_id fullName ugr department campus userId').sort({ fullName: 1 }).lean() }) }
+  try { return json({ records: await Student.find().select('_id fullName ugr department campus userId registeredCourses registeredCourseIds').sort({ fullName: 1 }).lean() }) }
   catch { return error('Students could not be loaded from MongoDB.', 503) }
 }
 
@@ -24,7 +24,10 @@ export async function PUT(request: Request) {
     const [student, course] = await Promise.all([Student.findById(studentId).select('_id fullName ugr').lean(), Course.findById(courseId).select('_id code name studentIds').lean()])
     if (!student) return error('Student was not found.', 404)
     if (!course) return error('Course was not found.', 404)
-    await Course.updateOne({ _id: course._id }, { $addToSet: { studentIds: student._id } })
+    await Promise.all([
+      Course.updateOne({ _id: course._id }, { $addToSet: { studentIds: student._id } }),
+      Student.updateOne({ _id: student._id }, { $addToSet: { registeredCourseIds: course._id, registeredCourses: course.name } }),
+    ])
     return json({ enrolled: true, student, course: { _id: course._id, code: course.code, name: course.name } })
   } catch { return error('The student could not be enrolled in MongoDB.', 500) }
 }
@@ -39,8 +42,9 @@ export async function POST(request: Request) {
     if (await Student.exists({ ugr })) return error('A student with this UGR already exists.', 409)
     if (courseId && !await Course.exists({ _id: courseId })) return error('Selected course was not found.', 404)
     const user = await User.create({ name: fullName, email: `${ugr.toLowerCase()}@attendly.local`, role: 'STUDENT' })
-    const student = await Student.create({ userId: user._id, fullName, ugr, department, campus })
-    if (courseId) await Course.findByIdAndUpdate(courseId, { $addToSet: { studentIds: student._id } })
+    const course = courseId ? await Course.findById(courseId).select('_id name').lean() : null
+    const student = await Student.create({ userId: user._id, fullName, ugr, department, campus, registeredCourses: course ? [course.name] : [], registeredCourseIds: course ? [course._id] : [] })
+    if (course) await Course.findByIdAndUpdate(course._id, { $addToSet: { studentIds: student._id } })
     return json({ record: student, enrolledCourseId: courseId }, 201)
   } catch (cause: any) {
     if (cause?.code === 11000) return error('A student or user with this UGR already exists.', 409)

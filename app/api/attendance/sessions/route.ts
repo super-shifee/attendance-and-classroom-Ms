@@ -18,6 +18,7 @@ export async function POST(request: Request) {
   if (!validId(input.classroomId)) return error('Classroom identifier is not a valid database identifier.')
   const [course, lecturer, classroom] = await Promise.all([Course.findById(input.courseId).lean(), Lecturer.findById(input.lecturerId).lean(), Classroom.findById(input.classroomId).lean()])
   if (!course) return error(`Course not found for identifier ${input.courseId}.`, 404)
+  if (/^(CS)?301$/i.test(String(course.code ?? '').trim()) || /^data structures?$/i.test(String(course.name ?? '').trim())) return error('Data Structures is a historical course and cannot receive new attendance sessions.', 410)
   if (!lecturer) return error(`Lecturer not found for identifier ${input.lecturerId}.`, 404)
   if (!classroom) return error(`Classroom not found for identifier ${input.classroomId}.`, 404)
   if (String(course.lecturerId) !== String(lecturer._id)) return error('This lecturer is not assigned to the selected course.', 403)
@@ -65,8 +66,14 @@ export async function GET() {
       Lecturer.find().select('_id fullName staffId').sort({ fullName: 1 }).lean(),
       Classroom.find().select('_id name campus').sort({ name: 1 }).lean(),
     ])
+      const visibleCourses = courses.filter((course: any) => {
+        const code = String(course.code ?? '').trim()
+        const name = String(course.name ?? '').trim()
+        const isLegacyDataStructures = /^(CS)?301$/i.test(code) || /^data structures?$/i.test(name)
+        return !isLegacyDataStructures
+      })
       const options = {
-        courses: courses.map((course: any) => ({ ...course, _id: String(course._id), lecturerId: course.lecturerId ? String(course.lecturerId) : undefined })),
+        courses: visibleCourses.map((course: any) => ({ ...course, _id: String(course._id), lecturerId: course.lecturerId ? String(course.lecturerId) : undefined })),
         lecturers: lecturers.map((lecturer: any) => ({ ...lecturer, _id: String(lecturer._id) })),
         classrooms: classrooms.map((classroom: any) => ({ ...classroom, _id: String(classroom._id) })),
       }
