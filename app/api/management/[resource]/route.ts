@@ -3,6 +3,7 @@ import { error, json, requireDb } from '@/lib/attendance-api'
 import mongoose from 'mongoose'
 import { ensureRequiredCourses } from '@/lib/course-initialization'
 import { ensureDefaultLecturers } from '@/lib/lecturer-initialization'
+import { ensureCourseAssignments } from '@/lib/course-assignments'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -29,7 +30,7 @@ export async function GET(request: Request, context: { params: Promise<{ resourc
   if (!isResource(resource)) return error('Unknown management resource.', 404)
   try {
     if (resource === 'lecturers') await ensureDefaultLecturers()
-    if (resource === 'courses') { await ensureDefaultLecturers(); await ensureRequiredCourses() }
+    if (resource === 'courses') { await ensureDefaultLecturers(); await ensureRequiredCourses(); await ensureCourseAssignments() }
     const query = resource === 'courses' ? Course.find().populate('lecturerId', 'fullName staffId').sort({ code: 1 }) : resource === 'lecturers' ? Lecturer.find().sort({ fullName: 1 }) : resource === 'students' ? Student.find().sort({ fullName: 1 }) : Classroom.find().sort({ name: 1 })
     let records = await query.lean()
     if (resource === 'courses') {

@@ -1,6 +1,7 @@
 import { AttendanceSession, Classroom, Course, Lecturer } from '@/lib/models'
 import { ensureRequiredCourses } from '@/lib/course-initialization'
 import { ensureDefaultLecturers } from '@/lib/lecturer-initialization'
+import { ensureCourseAssignments } from '@/lib/course-assignments'
 import { createQr, createSessionSchema, error, json, lecturerId, requireDb } from '@/lib/attendance-api'
 import { PublicUrlConfigurationError, attendanceUrl } from '@/lib/public-url'
 import mongoose from 'mongoose'
@@ -23,7 +24,7 @@ export async function POST(request: Request) {
   if (/^(CS)?301$/i.test(String(course.code ?? '').trim()) || /^data structures?$/i.test(String(course.name ?? '').trim())) return error('Data Structures is a historical course and cannot receive new attendance sessions.', 410)
   if (!lecturer) return error(`Lecturer not found for identifier ${input.lecturerId}.`, 404)
   if (!classroom) return error(`Classroom not found for identifier ${input.classroomId}.`, 404)
-  if (String(course.lecturerId) !== String(lecturer._id)) return error('This lecturer is not assigned to the selected course.', 403)
+  if (String(course.lecturerId) !== String(lecturer._id)) return error('This lecturer is not assigned to the selected course. An administrator must assign the lecturer before starting a session.', 403)
   let publicUrl: string
   try {
     publicUrl = attendanceUrl('validation-token', request)
@@ -64,6 +65,7 @@ export async function GET() {
   try {
     await ensureDefaultLecturers()
     await ensureRequiredCourses()
+    await ensureCourseAssignments()
     const [sessions, courses, lecturers, classrooms] = await Promise.all([
       AttendanceSession.find({ status: 'OPEN' }).sort({ startsAt: 1 }).limit(50).lean(),
       Course.find().select('_id code name lecturerId').sort({ code: 1 }).lean(),
