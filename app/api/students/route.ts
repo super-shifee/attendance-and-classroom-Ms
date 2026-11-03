@@ -1,10 +1,13 @@
 import { Course, Student, User } from '@/lib/models'
 import { error, json, normalizeName, normalizeUgr, requireDb } from '@/lib/attendance-api'
+import { requireRole } from '@/lib/authorization'
 import { z } from 'zod'
 
 const studentInput = z.object({ fullName: z.string().trim().min(2).max(120), ugr: z.string().trim().min(3).max(40), department: z.string().trim().max(120).optional().default(''), campus: z.string().trim().min(2).max(120), phoneNumber: z.string().trim().min(1).max(30), registeredCourses: z.array(z.string().trim().min(1)).min(1), courseId: z.string().regex(/^[a-f\d]{24}$/i).optional() })
 
 export async function GET() {
+  const authorization = await requireRole(['ADMIN', 'LECTURER'])
+  if (authorization.error) return authorization.error
   const unavailable = await requireDb()
   if (unavailable) return unavailable
   const records = await Student.find({}).sort({ createdAt: -1 }).select('fullName ugr department campus phoneNumber phone registeredCourses registeredCourseIds createdAt').lean()
@@ -12,6 +15,8 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const authorization = await requireRole(['ADMIN'])
+  if (authorization.error) return authorization.error
   const unavailable = await requireDb()
   if (unavailable) return unavailable
   const parsed = studentInput.safeParse(await request.json())

@@ -1,5 +1,6 @@
 import { Course, Classroom, Lecturer, User, connectDb } from '@/lib/models'
 import { error, json } from '@/lib/attendance-api'
+import { requireRole } from '@/lib/authorization'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -8,6 +9,8 @@ type SeedInput = { courses?: Array<{ code: string; name: string; lecturerStaffId
 const clean = (value: unknown) => typeof value === 'string' ? value.trim() : ''
 
 export async function POST(request: Request) {
+  const authorization = await requireRole(['ADMIN'])
+  if (authorization.error) return authorization.error
   const configuredToken = process.env.SEED_ADMIN_TOKEN?.trim()
   if (!configuredToken) return error('Seed execution is disabled until SEED_ADMIN_TOKEN is configured.', 503)
   if (request.headers.get('x-seed-token') !== configuredToken) return error('Unauthorized seed request.', 401)

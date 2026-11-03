@@ -1,5 +1,6 @@
 import { Student, User, Course } from '@/lib/models'
 import { error, json, requireDb } from '@/lib/attendance-api'
+import { requireRole } from '@/lib/authorization'
 import mongoose from 'mongoose'
 
 export const runtime = 'nodejs'
@@ -9,12 +10,16 @@ const text = (value: unknown) => typeof value === 'string' ? value.trim() : ''
 const id = (value: unknown) => typeof value === 'string' && mongoose.Types.ObjectId.isValid(value) ? value : null
 
 export async function GET() {
+  const authorization = await requireRole(['ADMIN', 'LECTURER'])
+  if (authorization.error) return authorization.error
   const unavailable = await requireDb(); if (unavailable) return unavailable
   try { return json({ records: await Student.find().select('_id fullName ugr department campus userId registeredCourses registeredCourseIds').sort({ fullName: 1 }).lean() }) }
   catch { return error('Students could not be loaded from MongoDB.', 503) }
 }
 
 export async function PUT(request: Request) {
+  const authorization = await requireRole(['ADMIN'])
+  if (authorization.error) return authorization.error
   const unavailable = await requireDb(); if (unavailable) return unavailable
   let body: any
   try { body = await request.json() } catch { return error('Request body must be valid JSON.') }
@@ -33,6 +38,8 @@ export async function PUT(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const authorization = await requireRole(['ADMIN'])
+  if (authorization.error) return authorization.error
   const unavailable = await requireDb(); if (unavailable) return unavailable
   let body: any
   try { body = await request.json() } catch { return error('Request body must be valid JSON.') }

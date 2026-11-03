@@ -1,8 +1,11 @@
 import { AttendanceSession } from '@/lib/models'
 import { createQr, error, isExpired, json, sessionIdSchema, requireDb } from '@/lib/attendance-api'
 import { PublicUrlConfigurationError, attendanceUrl } from '@/lib/public-url'
+import { requireRole } from '@/lib/authorization'
 
 export async function POST(request: Request) {
+  const authorization = await requireRole(['LECTURER', 'ADMIN'])
+  if (authorization.error) return authorization.error
   const unavailable = await requireDb(); if (unavailable) return unavailable
   try {
     attendanceUrl('validation-token', request)

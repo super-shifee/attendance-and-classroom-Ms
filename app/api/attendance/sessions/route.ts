@@ -2,10 +2,13 @@ import { AttendanceSession, Classroom, Course, Lecturer } from '@/lib/models'
 import { createQr, createSessionSchema, error, json, lecturerId, requireDb } from '@/lib/attendance-api'
 import { PublicUrlConfigurationError, attendanceUrl } from '@/lib/public-url'
 import mongoose from 'mongoose'
+import { requireRole } from '@/lib/authorization'
 
 function validId(value: string) { return mongoose.Types.ObjectId.isValid(value) }
 
 export async function POST(request: Request) {
+  const authorization = await requireRole(['LECTURER', 'ADMIN'])
+  if (authorization.error) return authorization.error
   const unavailable = await requireDb(); if (unavailable) return unavailable
   let body: unknown
   try { body = await request.json() } catch { return error('Request body must be valid JSON.') }
@@ -58,6 +61,8 @@ export async function POST(request: Request) {
 }
 
 export async function GET() {
+  const authorization = await requireRole(['LECTURER', 'ADMIN'])
+  if (authorization.error) return authorization.error
   const unavailable = await requireDb(); if (unavailable) return unavailable
   try {
     const [sessions, courses, lecturers, classrooms] = await Promise.all([
