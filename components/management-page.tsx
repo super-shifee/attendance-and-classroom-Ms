@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react'
+import AccountProvisioner from '@/components/account-provisioner'
 
 type Resource = 'courses' | 'lecturers' | 'classrooms' | 'students'
 type RecordItem = Record<string, any>
@@ -64,7 +65,7 @@ export default function ManagementPage({ resource }: { resource: Resource }) {
     const response = await fetch(`/api/management/${resource}?id=${encodeURIComponent(record._id)}`, { method: 'DELETE' }); const data = await response.json()
     if (!response.ok) setErrorMessage(data.error || 'Could not delete record.'); else { setMessage('Record deleted from MongoDB.'); await load() }
   }
-  return <section className="space-y-6"><Heading title={config[resource].title} subtitle={config[resource].subtitle} />
+  return <section className="space-y-6"><Heading title={config[resource].title} subtitle={config[resource].subtitle} />{resource === 'lecturers' && <AccountProvisioner />}
     <div className="grid gap-6 xl:grid-cols-[360px_1fr]">
       <form onSubmit={submit} className="rounded-2xl border border-[#e8e9f1] bg-white p-5 sm:p-6"><div className="flex items-center justify-between"><h3 className="text-sm font-bold">{editing ? 'Edit record' : `Add ${resource.slice(0, -1)}`}</h3>{editing && <button type="button" onClick={reset} className="text-xs font-bold text-[#5046e5]">Cancel</button>}</div>
         {resource === 'courses' && <><Field label="Course code" value={form.code || ''} onChange={(v) => update('code', v)} placeholder="e.g. OPERATING-SYSTEM" /><Field label="Course name" value={form.name || ''} onChange={(v) => update('name', v)} placeholder="Data Structures" /><SelectField label="Lecturer" value={form.lecturerId || ''} onChange={(v) => update('lecturerId', v)} options={lecturers.map((item) => [item._id, `${item.fullName} · ${item.staffId}`])} /></>}
