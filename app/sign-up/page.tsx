@@ -15,10 +15,11 @@ export default function SignUpPage() {
   async function submit(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError('')
     try {
-      const eligibility = await fetch('/api/auth/eligibility', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(role === 'STUDENT' ? { role, ugr: identifier } : { role, email: identifier }) }).then((response) => response.json())
-      if (!eligibility.email) throw new Error(eligibility.error || 'The university record could not be verified.')
+      const eligibilityResponse = await fetch('/api/auth/eligibility', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(role === 'STUDENT' ? { role, ugr: identifier } : { role, email: identifier.trim() }) })
+      const eligibility = await eligibilityResponse.json()
+      if (!eligibilityResponse.ok || !eligibility.email) throw new Error(eligibility.error || 'The university record could not be verified.')
       const result = await signUp.email({ name: eligibility.name, email: eligibility.email, password })
-      if (result.error) throw new Error(result.error.message || 'This account may already be set up. Try signing in.')
+      if (result.error) throw new Error('This account may already be set up. Try signing in.')
       router.replace(role === 'STUDENT' ? '/student' : '/lecturer/overview'); router.refresh()
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Account setup failed.') } finally { setBusy(false) }
   }
