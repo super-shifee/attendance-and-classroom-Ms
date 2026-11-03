@@ -1,7 +1,7 @@
 export type SmsResult = { ok: boolean; providerId?: string; error?: string }
 
 export function smsConfigured() {
-  return Boolean(process.env.SMS_API_URL && process.env.SMS_API_TOKEN && process.env.SMS_SENDER_ID)
+  return Boolean(process.env.SMS_PROVIDER && process.env.SMS_API_URL && process.env.SMS_API_TOKEN && process.env.SMS_SENDER_ID)
 }
 
 export async function sendSms(to: string, message: string): Promise<SmsResult> {
@@ -10,7 +10,7 @@ export async function sendSms(to: string, message: string): Promise<SmsResult> {
     const response = await fetch(process.env.SMS_API_URL!, {
       method: 'POST',
       headers: { authorization: `Bearer ${process.env.SMS_API_TOKEN}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ to, message, senderId: process.env.SMS_SENDER_ID }),
+      body: JSON.stringify({ to, message, senderId: process.env.SMS_SENDER_ID, provider: process.env.SMS_PROVIDER }),
       cache: 'no-store',
     })
     const data = await response.json().catch(() => ({}))
