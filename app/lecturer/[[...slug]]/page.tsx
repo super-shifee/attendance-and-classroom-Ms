@@ -1,11 +1,6 @@
-import { redirect } from 'next/navigation'
 import LecturerDashboard from '@/components/lecturer-dashboard'
-import { getAuthorizedActor } from '@/lib/authorization'
 
 export default async function LecturerRoute({ params }: { params: Promise<{ slug?: string[] }> }) {
-  const actor = await getAuthorizedActor()
-  if (!actor) redirect('/sign-in')
-  if (!['LECTURER', 'ADMIN'].includes(actor.user.role)) redirect('/student')
   const { slug = [] } = await params
   const section = slug[0] || 'overview'
   const detail = slug[1]
