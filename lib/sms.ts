@@ -1,23 +1,41 @@
 export type SmsResult = { ok: boolean; providerId?: string; error?: string }
 
+const configuration = {
+  username: () => process.env.AFRICAS_TALKING_USERNAME?.trim(),
+  apiKey: () => process.env.AFRICAS_TALKING_API_KEY?.trim(),
+  senderId: () => process.env.AFRICAS_TALKING_SENDER_ID?.trim(),
+}
+
+export const smsConfigurationMessage = 'Set AFRICAS_TALKING_USERNAME, AFRICAS_TALKING_API_KEY, and AFRICAS_TALKING_SENDER_ID on the server.'
+
 export function smsConfigured() {
-  return Boolean(process.env.SMS_PROVIDER && process.env.SMS_API_URL && process.env.SMS_API_TOKEN && process.env.SMS_SENDER_ID)
+  return Boolean(configuration.username() && configuration.apiKey() && configuration.senderId())
 }
 
 export async function sendSms(to: string, message: string): Promise<SmsResult> {
-  if (!smsConfigured()) return { ok: false, error: 'SMS gateway is not configured.' }
+  if (!smsConfigured()) return { ok: false, error: `SMS gateway is not configured. ${smsConfigurationMessage}` }
   try {
-    const response = await fetch(process.env.SMS_API_URL!, {
+    const body = new URLSearchParams({
+      username: configuration.username()!,
+      to,
+      message,
+      from: configuration.senderId()!,
+      enqueue: '1',
+    })
+    const response = await fetch('https://api.africastalking.com/version1/messaging', {
       method: 'POST',
-      headers: { authorization: `Bearer ${process.env.SMS_API_TOKEN}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ to, message, senderId: process.env.SMS_SENDER_ID, provider: process.env.SMS_PROVIDER }),
+      headers: { apiKey: configuration.apiKey()!, accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
+      body,
       cache: 'no-store',
     })
     const data = await response.json().catch(() => ({}))
-    if (!response.ok) return { ok: false, error: data.error || data.message || `SMS provider returned ${response.status}.` }
-    return { ok: true, providerId: data.id || data.messageId || data.reference }
+    const recipient = data.SMSMessageData?.Recipients?.[0]
+    if (!response.ok || !recipient || !String(recipient.statusCode ?? '').startsWith('2')) {
+      return { ok: false, error: recipient?.status || data.errorMessage || data.message || `Africa's Talking returned ${response.status}.` }
+    }
+    return { ok: true, providerId: recipient.messageId }
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : 'SMS provider request failed.' }
+    return { ok: false, error: error instanceof Error ? error.message : 'Africa\'s Talking request failed.' }
   }
 }
 

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { connectDb, Course, InAppNotification, Lecturer, Notification, SmsDelivery, Student } from '@/lib/models'
-import { normalizeEthiopianPhone, sendSms, smsConfigured } from '@/lib/sms'
+import { normalizeEthiopianPhone, sendSms, smsConfigured, smsConfigurationMessage } from '@/lib/sms'
 
 const requestSchema = z.object({
   title: z.string().trim().max(160).optional().default(''),
@@ -46,7 +46,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const input = requestSchema.parse(await request.json())
-    if (!smsConfigured()) return NextResponse.json({ error: 'SMS gateway is not configured. Set SMS_PROVIDER, SMS_API_URL, SMS_API_TOKEN, and SMS_SENDER_ID on the server.' }, { status: 503 })
+    if (!smsConfigured()) return NextResponse.json({ error: `SMS gateway is not configured. ${smsConfigurationMessage}` }, { status: 503 })
     await connectDb()
     let students: any[]
     if (input.testRecipient) {
@@ -81,7 +81,7 @@ export async function POST(request: Request) {
     const results = await Promise.all(recipients.map(async (student) => ({ student, result: await sendSms(student.phone, input.message) })))
     const deliveryDocs = results.map(({ student, result }) => ({ campaignId: campaign._id, studentId: student._id || undefined, recipientPhone: student.phone, message: input.message, providerMessageId: result.providerId, status: result.ok ? 'ACCEPTED' : 'FAILED', errorMessage: result.error, sentAt: new Date() }))
     await SmsDelivery.insertMany(deliveryDocs)
-    await InAppNotification.insertMany(students.filter((student) => student._id).map((student) => ({ campaignId: campaign._id, studentId: student._id, title: input.title, message: input.message, lecturerName: lecturer?.fullName || 'Attendly Lecturer' })))
+    await InAppNotification.insertMany(students.filter((student) => student._id).map((student) => ({ campaignId: campaign._id, studentId: student._id, title: input.title, message: input.message, lecturerName: lecturerRecord?.fullName || 'Attendly Lecturer' })))
     const successful = results.filter(({ result }) => result.ok).length
     const failed = results.length - successful
     const status = successful === results.length ? 'SUBMITTED' : successful ? 'PARTIAL' : 'FAILED'
