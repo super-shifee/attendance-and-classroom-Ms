@@ -20,9 +20,14 @@ const v0Origins = [
   process.env.V0_SANDBOX_URL,
 ].filter((origin): origin is string => Boolean(origin))
 
+const authBaseURL = process.env.BETTER_AUTH_URL
+  ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : undefined)
+  ?? (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined)
+  ?? 'https://attendance-and-classroom-ms.vercel.app'
+
 export const auth = betterAuth({
   database: mongodbAdapter(mongoDatabase, { transaction: false }),
-  baseURL: process.env.BETTER_AUTH_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : process.env.V0_RUNTIME_URL),
+  baseURL: authBaseURL,
   emailAndPassword: { enabled: true, autoSignIn: true, minPasswordLength: 6 },
   trustedOrigins: [
     'http://localhost:3000',
