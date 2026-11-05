@@ -5,7 +5,7 @@ import { getAuthorizedActor } from '@/lib/authorization'
 export default async function LecturerRoute({ params }: { params: Promise<{ slug?: string[] }> }) {
   const actor = await getAuthorizedActor()
   if (!actor) redirect('/sign-in')
-  if (!['LECTURER', 'ADMIN'].includes(actor.user.role)) redirect('/student')
+  if (actor.user.role !== 'LECTURER') redirect(actor.user.role === 'ADMIN' ? '/admin' : '/sign-in')
   const { slug = [] } = await params
   const section = slug[0] || 'overview'
   const detail = slug[1]

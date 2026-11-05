@@ -7,6 +7,6 @@ export const metadata = { title: 'Announcements · Attendly', description: 'Read
 export default async function StudentPage() {
   const actor = await getAuthorizedActor()
   if (!actor) redirect('/sign-in')
-  if (actor.user.role !== 'STUDENT' || !actor.student) redirect('/lecturer/overview')
+  if (actor.user.role !== 'STUDENT' || !actor.student) redirect('/sign-in')
   return <StudentNotifications studentId={String(actor.student._id)} />
 }
