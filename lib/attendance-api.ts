@@ -35,7 +35,6 @@ export async function requireDb() {
     return error('Database connection failed. Check MongoDB credentials, permissions, and network access.', 503)
   }
 }
-export function lecturerId(request: Request) { return request.headers.get('x-lecturer-id') }
 
 export async function createQr(session: any) { const token = randomBytes(32).toString('base64url'); await QrToken.create({ tokenHash: hashToken(token), sessionId: session._id, courseId: session.courseId, lecturerId: session.lecturerId, classroomId: session.classroomId, expiresAt: session.expiresAt }); return token }
 

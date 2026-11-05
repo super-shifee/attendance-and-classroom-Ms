@@ -44,7 +44,7 @@ export default function NotificationCenter() {
   function toggleStudent(id: string) { setStudentIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]) }
   async function submit() {
     if (!message.trim()) return setResult({ tone: 'error', text: 'Write a message before sending.' })
-    if (!configured) return setResult({ tone: 'error', text: 'SMS gateway is not configured. Add SMS_PROVIDER, SMS_API_URL, SMS_API_TOKEN, and SMS_SENDER_ID on the server.' })
+    if (!configured) return setResult({ tone: 'error', text: 'SMS gateway is not configured. Add AFRICAS_TALKING_USERNAME, AFRICAS_TALKING_API_KEY, and AFRICAS_TALKING_SENDER_ID on the server.' })
     const confirmed = window.confirm(`You are about to send this notification to ${recipientSummary}. Continue?`)
     if (!confirmed) return
     setBusy(true); setResult(null)
@@ -52,7 +52,7 @@ export default function NotificationCenter() {
       const response = await fetch('/api/notifications', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, message, recipientType, department: department || undefined, courseId: courseId || undefined, studentIds, testRecipient: testRecipient || undefined }) })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Notification could not be sent.')
-      setResult({ tone: 'success', text: `Campaign complete: ${data.successful} SMS accepted, ${data.failed} failed, ${data.excluded} excluded.` })
+      setResult({ tone: data.failed ? 'error' : 'success', text: `Campaign complete: ${data.total} selected; ${data.successful} accepted by Africa’s Talking, ${data.failed} failed, ${data.excluded} missing or invalid phone numbers.` })
       setHistory((items) => [data.notification, ...items])
       setMessage(''); setTitle(''); setStudentIds([])
     } catch (error) { setResult({ tone: 'error', text: error instanceof Error ? error.message : 'Notification could not be sent.' }) } finally { setBusy(false) }
@@ -61,7 +61,7 @@ export default function NotificationCenter() {
   return <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
     <section className="rounded-2xl border border-[#e8e9f1] bg-white p-5 sm:p-6">
       <div className="mb-6"><p className="text-[11px] font-bold uppercase tracking-[.17em] text-[#5046e5]">Broadcast center</p><h2 className="mt-2 text-2xl font-bold">Send Notification to Students</h2><p className="mt-1 text-sm text-[#858698]">Send an in-app announcement and real SMS through the configured gateway.</p></div>
-      {!configured && <div className="mb-5 rounded-xl border border-[#f0dfae] bg-[#fff9e8] p-4 text-sm text-[#765d1a]"><b>SMS gateway not configured.</b><span className="mt-1 block text-xs">Set SMS_API_URL, SMS_API_TOKEN, and SMS_SENDER_ID on the server before sending.</span></div>}
+      {!configured && <div className="mb-5 rounded-xl border border-[#f0dfae] bg-[#fff9e8] p-4 text-sm text-[#765d1a]"><b>SMS gateway not configured.</b><span className="mt-1 block text-xs">Set AFRICAS_TALKING_USERNAME, AFRICAS_TALKING_API_KEY, and AFRICAS_TALKING_SENDER_ID on the server before sending.</span></div>}
       <div className="flex flex-col gap-4">
         <label className="text-xs font-bold">Notification title <span className="font-normal text-[#999baa]">(optional)</span><input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={160} className="mt-2 w-full rounded-xl border px-3 py-3 text-sm outline-none focus:border-[#5046e5]" placeholder="e.g. Operating Systems class update" /></label>
         <label className="text-xs font-bold">Recipients<select value={recipientType} onChange={(event) => { setRecipientType(event.target.value); setStudentIds([]) }} className="mt-2 w-full rounded-xl border px-3 py-3 text-sm font-normal"><option value="all">All Students</option><option value="department">Students by Department</option><option value="course">Students by Course</option><option value="individual">Individual Student</option></select></label>
