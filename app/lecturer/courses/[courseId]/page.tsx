@@ -1,7 +1,8 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import mongoose from 'mongoose'
-import { AttendanceRecord, Course, Student, connectDb } from '@/lib/models'
+import { AttendanceRecord, AttendanceSession, Course, Student, connectDb } from '@/lib/models'
+import CourseStudentsAttendance from '@/components/course-students-attendance'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,12 +10,30 @@ export default async function CourseDetailsPage({ params }: { params: Promise<{ 
   const { courseId } = await params
   if (!mongoose.Types.ObjectId.isValid(courseId)) notFound()
   await connectDb()
+
   const course = await Course.findById(courseId).populate('lecturerId', 'fullName staffId').lean()
   if (!course) notFound()
-  const [students, attendanceRecords] = await Promise.all([
-    Student.find({ $or: [{ registeredCourseIds: course._id }, { _id: { $in: course.studentIds ?? [] } }] }).select('fullName ugr department').sort({ fullName: 1 }).lean(),
-    AttendanceRecord.find({ courseId: course._id }).select('studentFullName ugr status checkInTime courseCode').sort({ checkInTime: -1 }).lean(),
+
+  const [registeredStudents, assignedStudents, sessions, attendanceRecords] = await Promise.all([
+    Student.find({ registeredCourseIds: course._id }).select('_id fullName ugr department').lean(),
+    Student.find({ _id: { $in: course.studentIds ?? [] } }).select('_id fullName ugr department').lean(),
+    AttendanceSession.find({ courseId: course._id }).select('_id startsAt endsAt expiresAt status closedAt gracePeriodMinutes').sort({ startsAt: -1 }).lean(),
+    AttendanceRecord.find({ courseId: course._id }).select('_id studentId sessionId courseId status date checkInTime').sort({ checkInTime: -1 }).lean(),
   ])
+
+  const enrolled = new Map<string, any>()
+  for (const student of [...registeredStudents, ...assignedStudents]) enrolled.set(String(student._id), student)
+  const studentIds = new Set(enrolled.keys())
+  const sessionIds = new Set(sessions.map((session: any) => String(session._id)))
   const lecturer = course.lecturerId as any
-  return <main className="min-h-screen bg-[#f7f8fc] p-6 text-[#171a2b] sm:p-10"><div className="mx-auto max-w-6xl"><Link href="/lecturer/courses" className="text-xs font-bold text-[#5046e5]">← Back to My Courses</Link><header className="mt-6 rounded-2xl border border-[#e8e9f1] bg-white p-6"><p className="text-[11px] font-bold uppercase tracking-[.17em] text-[#5046e5]">Course details</p><h1 className="mt-2 text-3xl font-bold">{course.code} · {course.name}</h1><p className="mt-2 text-sm text-[#858698]">{lecturer?.fullName ? `Lecturer: ${lecturer.fullName}` : 'Lecturer assignment unavailable'}</p></header><div className="mt-6 grid gap-4 sm:grid-cols-2"><section className="rounded-2xl border border-[#e8e9f1] bg-white p-5"><p className="text-xs text-[#999baa]">Enrolled students</p><p className="mt-2 text-3xl font-bold">{students.length}</p></section><section className="rounded-2xl border border-[#e8e9f1] bg-white p-5"><p className="text-xs text-[#999baa]">Attendance records</p><p className="mt-2 text-3xl font-bold">{attendanceRecords.length}</p></section></div><section className="mt-6 rounded-2xl border border-[#e8e9f1] bg-white p-5 sm:p-6"><h2 className="text-lg font-bold">Students in this course</h2>{students.length === 0 ? <p className="mt-4 text-sm text-[#858698]">No students are enrolled in this course yet.</p> : <div className="mt-4 divide-y">{students.map((student: any) => <div key={String(student._id)} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><div><p className="font-semibold">{student.fullName}</p><p className="text-xs text-[#858698]">{student.ugr}</p></div><span className="text-xs text-[#858698]">{student.department}</span></div>)}</div>}</section><section className="mt-6 rounded-2xl border border-[#e8e9f1] bg-white p-5 sm:p-6"><h2 className="text-lg font-bold">Attendance for this course</h2>{attendanceRecords.length === 0 ? <p className="mt-4 text-sm text-[#858698]">No attendance has been submitted for this course yet.</p> : <div className="mt-4 divide-y">{attendanceRecords.map((record: any) => <div key={String(record._id)} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"><div><p className="font-semibold">{record.studentFullName}</p><p className="text-xs text-[#858698]">{record.ugr} · {record.courseCode}</p></div><div className="text-right"><p className="rounded-md bg-[#e8f8f2] px-2 py-1 text-xs font-bold text-[#269b77]">{record.status}</p><p className="mt-1 text-xs text-[#858698]">{record.checkInTime ? new Date(record.checkInTime).toLocaleString() : '—'}</p></div></div>)}</div>}</section></div></main>
+
+  return <main className="min-h-screen bg-[#f7f8fc] p-5 text-[#171a2b] sm:p-8 lg:p-10"><div className="mx-auto max-w-7xl">
+    <Link href="/lecturer/courses" className="inline-flex items-center gap-2 text-xs font-bold text-[#5046e5] hover:text-[#3931bd]">← Back to My Courses</Link>
+    <header className="mt-6 rounded-3xl border border-[#e8e9f1] bg-white p-6 sm:p-8"><p className="text-[11px] font-bold uppercase tracking-[.17em] text-[#5046e5]">Course details</p><h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">{course.code} · {course.name}</h1><p className="mt-2 text-sm text-[#858698]">{lecturer?.fullName ? `Lecturer: ${lecturer.fullName}` : 'Lecturer assignment unavailable'}</p></header>
+    <CourseStudentsAttendance
+      students={[...enrolled.values()].map((student: any) => ({ id: String(student._id), fullName: student.fullName, ugr: student.ugr, department: student.department }))}
+      sessions={sessions.map((session: any) => ({ id: String(session._id), startsAt: session.startsAt.toISOString(), endsAt: session.endsAt.toISOString(), expiresAt: session.expiresAt.toISOString(), closedAt: session.closedAt?.toISOString() ?? null, status: session.status }))}
+      records={attendanceRecords.filter((record: any) => String(record.courseId) === String(course._id) && studentIds.has(String(record.studentId)) && sessionIds.has(String(record.sessionId))).map((record: any) => ({ id: String(record._id), studentId: String(record.studentId), sessionId: String(record.sessionId), status: record.status, date: record.date.toISOString(), checkInTime: record.checkInTime.toISOString() }))}
+    />
+  </div></main>
 }
