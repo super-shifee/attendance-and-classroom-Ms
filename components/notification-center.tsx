@@ -9,7 +9,7 @@ type CampaignRecipient = { fullName?: string; ugr?: string; phone?: string; ok?:
 type Campaign = { _id: string; title?: string; message: string; channel?: 'SMS' | 'PUSH'; totalRecipients: number; successfulMessages: number; failedMessages: number; excludedRecipients: number; status: string; createdAt: string; recipients?: CampaignRecipient[] }
 type DeliveryChannel = 'SMS' | 'PUSH'
 
-const MAX_RECIPIENTS = 50
+const MAX_RECIPIENTS = 200
 
 export default function NotificationCenter() {
   const [title, setTitle] = useState('')
@@ -22,8 +22,8 @@ export default function NotificationCenter() {
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [students, setStudents] = useState<Student[]>([])
   const [history, setHistory] = useState<Campaign[]>([])
-  const [configured, setConfigured] = useState(false)
-  const [pushConfigured, setPushConfigured] = useState(false)
+  const [configured, setConfigured] = useState<boolean | null>(null)
+  const [pushConfigured, setPushConfigured] = useState<boolean | null>(null)
   const [pushConfigMessage, setPushConfigMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [savingMapping, setSavingMapping] = useState<string | null>(null)
@@ -105,17 +105,16 @@ export default function NotificationCenter() {
     if (!title.trim()) return setResult({ tone: 'error', text: 'Enter a notification title.' })
     if (!message.trim()) return setResult({ tone: 'error', text: 'Write a message before sending.' })
     if (!selectedIds.length) return setResult({ tone: 'error', text: 'Select at least one registered student.' })
-    if (selectedIds.length > MAX_RECIPIENTS) return setResult({ tone: 'error', text: `Select no more than ${MAX_RECIPIENTS} students per test campaign.` })
+    if (selectedIds.length > MAX_RECIPIENTS) return setResult({ tone: 'error', text: `Select no more than ${MAX_RECIPIENTS} students per send request.` })
     if (channel === 'SMS' && !configured) return setResult({ tone: 'error', text: 'SMS gateway is not configured. Add AFRICAS_TALKING_USERNAME, AFRICAS_TALKING_API_KEY, and AFRICAS_TALKING_SENDER_ID as server environment variables.' })
     if (channel === 'PUSH' && !pushConfigured) return setResult({ tone: 'error', text: pushConfigMessage })
     const unmapped = channel === 'PUSH' ? selectedStudents.filter((student) => !student.pushSubscriptionId).length : 0
-    const channelName = channel === 'SMS' ? "SMS to registered phone numbers" : 'OneSignal push to linked subscriptions'
-    const confirmation = `Send ${channelName} to ${selectedIds.length} selected student${selectedIds.length === 1 ? '' : 's'}?${unmapped ? ` ${unmapped} selected student(s) have no linked OneSignal subscription and will be skipped.` : ''}`
+    const confirmation = channel === 'SMS' ? `Send SMS to ${selectedIds.length} students?` : `Send push notification to ${selectedIds.length} students?${unmapped ? ` ${unmapped} selected student(s) have no linked OneSignal subscription and will be skipped.` : ''}`
     if (!window.confirm(confirmation)) return
 
     setBusy(true); setResult(null)
     try {
-      const response = await fetch('/api/notifications', {
+      const response = await fetch('/api/notifications/send', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ title, message, channel, studentIds: selectedIds, className, roomNumber, classStartTime }),
       })
@@ -136,14 +135,13 @@ export default function NotificationCenter() {
   }
 
   const pushSubscribers = students.filter((student) => student.pushSubscriptionId).length
-  const canSend = !busy && selectedIds.length > 0 && selectedIds.length <= MAX_RECIPIENTS && (channel === 'SMS' ? configured : pushConfigured)
+  const canSend = !busy && selectedIds.length > 0 && selectedIds.length <= MAX_RECIPIENTS && Boolean(title.trim()) && Boolean(message.trim()) && (channel === 'SMS' ? configured === true : pushConfigured === true)
 
   return <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_400px]">
     <section className="rounded-2xl border border-[#e8e9f1] bg-white p-5 sm:p-6">
       <div className="mb-6"><p className="text-[11px] font-bold uppercase tracking-[.17em] text-[#5046e5]">Broadcast center</p><h2 className="mt-2 text-2xl font-bold">Send Notification to Students</h2><p className="mt-1 text-sm text-[#858698]">Choose registered students and send through SMS or OneSignal push.</p></div>
-      <div role="alert" className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"><b>Testing only — not production-secure.</b><span className="mt-1 block text-xs">This dashboard currently has no authentication or role-based authorization. Keep it private and do not use it to send real bulk messages until access control is added.</span></div>
-      {!configured && <div className="mb-4 rounded-xl border border-[#f0dfae] bg-[#fff9e8] p-4 text-sm text-[#765d1a]"><b>SMS gateway not configured.</b><span className="mt-1 block text-xs">Set AFRICAS_TALKING_USERNAME, AFRICAS_TALKING_API_KEY, and AFRICAS_TALKING_SENDER_ID as server environment variables.</span></div>}
-      {!pushConfigured && <div className="mb-4 rounded-xl border border-[#f0dfae] bg-[#fff9e8] p-4 text-sm text-[#765d1a]"><b>OneSignal server sending not configured.</b><span className="mt-1 block text-xs">{pushConfigMessage}</span></div>}
+      {configured === false && <div className="mb-4 rounded-xl border border-[#f0dfae] bg-[#fff9e8] p-4 text-sm text-[#765d1a]"><b>SMS gateway not configured.</b><span className="mt-1 block text-xs">Set AFRICAS_TALKING_USERNAME, AFRICAS_TALKING_API_KEY, and AFRICAS_TALKING_SENDER_ID as server-only Vercel environment variables.</span></div>}
+      {pushConfigured === false && <div className="mb-4 rounded-xl border border-[#f0dfae] bg-[#fff9e8] p-4 text-sm text-[#765d1a]"><b>OneSignal server sending not configured.</b><span className="mt-1 block text-xs">{pushConfigMessage}</span></div>}
       {loadError && <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{loadError}</div>}
 
       <section aria-labelledby="recipient-list-title" className="rounded-xl border border-[#e8e9f1]">
@@ -154,7 +152,7 @@ export default function NotificationCenter() {
         </div>
         <div className="max-h-[420px] overflow-auto">
           {students.length === 0 && !loadError ? <div role="status" className="p-8 text-center text-sm text-[#858698]">Loading registered students…</div> : visibleStudents.length === 0 ? <div className="p-8 text-center text-sm text-[#858698]">No students match your search.</div> : <div className="divide-y divide-[#f0f1f5]">{visibleStudents.map((student) => <article key={student._id} className="p-3 sm:p-4">
-            <div className="flex items-start gap-3"><input aria-label={`Select ${student.fullName}`} type="checkbox" checked={selectedIds.includes(student._id)} onChange={() => toggleStudent(student._id)} className="mt-1 size-4 shrink-0 accent-[#5046e5]" /><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-[#25283b]">{student.fullName}</p><p className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-[#777b8c]"><span>UGR: {student.ugr}</span><span>Phone: {student.phoneNumber || 'Not provided'}</span></p><div className="mt-2 flex flex-wrap items-center gap-2"><label className="sr-only" htmlFor={`push-id-${student._id}`}>OneSignal subscription ID for {student.fullName}</label><input id={`push-id-${student._id}`} value={subscriptionDrafts[student._id] ?? ''} onChange={(event) => setSubscriptionDrafts((current) => ({ ...current, [student._id]: event.target.value }))} placeholder="OneSignal subscription ID (optional)" className="h-8 min-w-0 flex-1 rounded-md border border-[#e4e5ed] px-2 text-[11px] outline-none focus:border-[#5046e5] sm:min-w-72" /><button type="button" onClick={() => saveSubscription(student)} disabled={savingMapping === student._id} className="h-8 rounded-md border border-[#e4e5ed] px-2.5 text-[11px] font-semibold text-[#5046e5] hover:bg-[#f7f6ff] disabled:opacity-50">{savingMapping === student._id ? 'Saving…' : 'Link push ID'}</button>{student.pushSubscriptionId && <button type="button" onClick={() => unlinkSubscription(student)} disabled={savingMapping === student._id} className="h-8 rounded-md px-2 text-[11px] text-[#777b8c] hover:bg-slate-50">Unlink</button>}</div></div></div>
+            <div className="flex items-start gap-3"><input aria-label={`Select ${student.fullName}`} type="checkbox" checked={selectedIds.includes(student._id)} onChange={() => toggleStudent(student._id)} className="mt-1 size-4 shrink-0 accent-[#5046e5]" /><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-[#25283b]">{student.fullName}</p><p className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-[#777b8c]"><span>UGR: {student.ugr}</span><span>Phone: {student.phoneNumber || 'Not provided'}</span></p><div className="mt-2 flex flex-wrap items-center gap-2"><label className="sr-only" htmlFor={`push-id-${student._id}`}>OneSignal subscription ID for {student.fullName}</label><input id={`push-id-${student._id}`} value={subscriptionDrafts[student._id] ?? ''} onChange={(event) => { setSubscriptionDrafts((current) => ({ ...current, [student._id]: event.target.value })); if (result?.text === 'Enter the student’s OneSignal subscription ID before linking it.') setResult(null) }} placeholder="OneSignal subscription ID (optional)" className="h-8 min-w-0 flex-1 rounded-md border border-[#e4e5ed] px-2 text-[11px] outline-none focus:border-[#5046e5] sm:min-w-72" /><button type="button" onClick={() => saveSubscription(student)} disabled={savingMapping === student._id} className="h-8 rounded-md border border-[#e4e5ed] px-2.5 text-[11px] font-semibold text-[#5046e5] hover:bg-[#f7f6ff] disabled:opacity-50">{savingMapping === student._id ? 'Saving…' : 'Link push ID'}</button>{student.pushSubscriptionId && <button type="button" onClick={() => unlinkSubscription(student)} disabled={savingMapping === student._id} className="h-8 rounded-md px-2 text-[11px] text-[#777b8c] hover:bg-slate-50">Unlink</button>}</div></div></div>
           </article>)}</div>}
         </div>
         <p className="border-t border-[#e8e9f1] bg-slate-50 px-4 py-2 text-[10px] leading-relaxed text-[#777b8c]">Push IDs are linked separately from phone numbers. For this testing setup, copy an opted-in browser’s subscription ID from the OneSignal prompt and manually link it to the correct student.</p>
@@ -170,7 +168,7 @@ export default function NotificationCenter() {
         <div className="rounded-xl bg-[#f7f8fc] p-4"><p className="text-[10px] font-bold uppercase tracking-[.15em] text-[#858698]">Preview · {selectedIds.length} selected · {channel === 'SMS' ? 'SMS' : 'Push'}</p><p className="mt-2 font-semibold text-sm text-[#1d1d32]">{title || 'Notification title'}</p><p className="mt-1 whitespace-pre-wrap text-sm text-[#55566a]">{message || 'Your message preview will appear here.'}</p>{(className || roomNumber || classStartTime) && <p className="mt-2 text-xs text-[#777b8c]">{[className, roomNumber && `Room ${roomNumber}`, classStartTime && `Starts ${classStartTime}`].filter(Boolean).join(' · ')}</p>}</div>
         {result && <div role={result.tone === 'error' ? 'alert' : 'status'} className={`rounded-xl border p-4 text-sm ${result.tone === 'success' ? 'border-[#bde8d7] bg-[#effbf6] text-[#187451]' : 'border-[#f0c7c7] bg-[#fff3f3] text-[#a33b3b]'}`}><p>{result.text}</p>{result.details && <ul className="mt-3 max-h-48 overflow-auto border-t border-current/10 pt-2 text-xs">{result.details.map((item, index) => <li key={`${item.ugr}-${index}`} className="flex flex-wrap justify-between gap-x-4 py-1"><span>{item.studentName} · {item.ugr}</span><span>{item.deliveryStatus}{item.error ? ` · ${item.error}` : ''}</span></li>)}</ul>}</div>}
         <button type="button" disabled={!canSend} onClick={submit} className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#5046e5] px-4 py-3 text-sm font-bold text-white transition hover:bg-[#4338ca] disabled:cursor-not-allowed disabled:opacity-50">{busy ? <><LoaderCircle className="animate-spin" size={16} /> Sending…</> : channel === 'SMS' ? <><Smartphone size={16} /> Send SMS</> : <><Bell size={16} /> Send Push</>}</button>
-        {selectedIds.length > MAX_RECIPIENTS && <p role="alert" className="text-xs text-red-700">Testing limit: choose no more than {MAX_RECIPIENTS} recipients per campaign.</p>}
+        {selectedIds.length > MAX_RECIPIENTS && <p role="alert" className="text-xs text-red-700">Maximum {MAX_RECIPIENTS} recipients per send request.</p>}
         <p className="text-[10px] leading-relaxed text-[#9295a5]">Before sending, you will confirm the selected recipient count and delivery channel. Status “Accepted” means the provider accepted the request; it does not guarantee delivery to the device. Sending also creates the existing in-app announcement for selected students.</p>
       </div>
     </section>

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose'
+import { getCurrentStaff, isSameOriginRequest } from '@/lib/auth'
 import { Student, StudentPushSubscription } from '@/lib/models'
 import { error, json, requireDb } from '@/lib/attendance-api'
 import { z } from 'zod'
@@ -9,6 +10,11 @@ export const dynamic = 'force-dynamic'
 const subscriptionIdSchema = z.string().trim().regex(/^[a-f\d]{8}-[a-f\d]{4}-[1-8][a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i, 'Enter a valid OneSignal push subscription UUID.')
 
 export async function PUT(request: Request) {
+  if (!isSameOriginRequest(request)) return error('Request origin is not allowed.', 403)
+  try {
+    const staff = await getCurrentStaff()
+    if (!staff) return error('Sign in is required.', 401)
+  } catch { return error('Authentication service is temporarily unavailable.', 503) }
   const unavailable = await requireDb()
   if (unavailable) return unavailable
 
@@ -34,6 +40,11 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  if (!isSameOriginRequest(request)) return error('Request origin is not allowed.', 403)
+  try {
+    const staff = await getCurrentStaff()
+    if (!staff) return error('Sign in is required.', 401)
+  } catch { return error('Authentication service is temporarily unavailable.', 503) }
   const unavailable = await requireDb()
   if (unavailable) return unavailable
   const studentId = new URL(request.url).searchParams.get('studentId')
