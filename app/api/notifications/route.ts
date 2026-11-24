@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
-import { getCurrentStaff, isSameOriginRequest } from '@/lib/auth'
-import { BroadcastAttempt, connectDb, Course, InAppNotification, Notification, SmsDelivery, Student, StudentPushSubscription } from '@/lib/models'
+import { connectDb, Course, InAppNotification, Notification, SmsDelivery, Student, StudentPushSubscription } from '@/lib/models'
 import { normalizeEthiopianPhone, sendSms, smsConfigured, smsConfigurationMessage } from '@/lib/sms'
 
 const ONESIGNAL_APP_ID = () => process.env.ONESIGNAL_APP_ID?.trim()
@@ -71,10 +70,6 @@ export async function GET(request: Request) {
   try {
     const params = new URL(request.url).searchParams
     const studentId = params.get('studentId')
-    if (!studentId) {
-      const staff = await getCurrentStaff()
-      if (!staff) return NextResponse.json({ error: 'Sign in is required.' }, { status: 401 })
-    }
     await connectDb()
     const campaignId = params.get('campaignId')
     if (campaignId) {
@@ -121,35 +116,34 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!isSameOriginRequest(request)) return NextResponse.json({ error: 'Request origin is not allowed.' }, { status: 403 })
   try {
-    const staff = await getCurrentStaff()
-    if (!staff) return NextResponse.json({ error: 'Sign in is required.' }, { status: 401 })
     const input = requestSchema.parse(await request.json())
     if (new Set(input.studentIds).size !== input.studentIds.length) return NextResponse.json({ error: 'The selected recipient list contains duplicates.' }, { status: 400 })
     if (input.channel === 'SMS' && !smsConfigured()) return NextResponse.json({ error: `SMS gateway is not configured. ${smsConfigurationMessage}` }, { status: 503 })
     if (input.channel === 'PUSH' && (!process.env.ONESIGNAL_REST_API_KEY || !ONESIGNAL_APP_ID())) return NextResponse.json({ error: 'OneSignal push is not configured. Set ONESIGNAL_REST_API_KEY and ONESIGNAL_APP_ID as server-only Vercel environment variables.' }, { status: 503 })
 
     await connectDb()
+    const operatorIp = request.headers.get('x-real-ip') || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown-operator'
+    const operatorKey = `testing-operator:${operatorIp}`
+    const hourAgo = new Date(Date.now() - 60 * 60 * 1000)
+    const lastMinute = new Date(Date.now() - 60 * 1000)
+    const recentCampaigns = await Notification.countDocuments({ initiatedBy: operatorKey, createdAt: { $gte: hourAgo } })
+    const lastCampaign = await Notification.findOne({ initiatedBy: operatorKey, createdAt: { $gte: lastMinute } }).select('_id').lean()
+    if (lastCampaign || recentCampaigns >= 3) return NextResponse.json({ error: 'Rate limit reached. Wait at least one minute between campaigns and send no more than three campaigns per hour.' }, { status: 429 })
+
     const selectedStudents = await Student.find({ _id: { $in: input.studentIds } }).select(studentProjection).lean()
     if (selectedStudents.length !== input.studentIds.length) return NextResponse.json({ error: 'One or more selected students were not found in the registered-student database.' }, { status: 404 })
     const studentsById = new Map(selectedStudents.map((student: any) => [String(student._id), student]))
     const students = input.studentIds.map((id) => studentsById.get(id)!)
+    if (process.env.BROADCAST_TEST_ONLY?.trim().toLowerCase() === 'true') {
+      const configuredTestPhone = normalizeEthiopianPhone(process.env.TEST_PHONE_NUMBER)
+      if (!configuredTestPhone) return NextResponse.json({ error: 'Test-only broadcast mode requires a valid TEST_PHONE_NUMBER server environment variable.' }, { status: 503 })
+      if (input.channel !== 'SMS' || students.length !== 1) return NextResponse.json({ error: 'Test-only mode allows one SMS recipient per request.' }, { status: 403 })
+      const recipientPhone = normalizeEthiopianPhone(students[0].phoneNumber || students[0].phone)
+      if (!recipientPhone || recipientPhone !== configuredTestPhone) return NextResponse.json({ error: 'Test-only mode only allows sending to the configured test phone number.' }, { status: 403 })
+    }
     const composedMessage = deliveryMessage(input)
     if (input.channel === 'SMS' && Array.from(composedMessage).length > 480) return NextResponse.json({ error: 'The composed SMS must be 480 characters or fewer, including the title and optional class details.' }, { status: 400 })
-    const now = new Date()
-    let attempt
-    try {
-      attempt = await BroadcastAttempt.create({ userId: staff.id, minuteBucket: String(Math.floor(now.getTime() / 60_000)), expiresAt: new Date(now.getTime() + 60 * 60 * 1000) })
-    } catch (cause: any) {
-      if (cause?.code === 11000) return NextResponse.json({ error: 'Rate limit reached. Send no more than one campaign per minute or three per hour.' }, { status: 429 })
-      throw cause
-    }
-    const recentAttempts = await BroadcastAttempt.countDocuments({ userId: staff.id, createdAt: { $gte: new Date(now.getTime() - 60 * 60 * 1000) } })
-    if (recentAttempts > 3) {
-      await BroadcastAttempt.deleteOne({ _id: attempt._id })
-      return NextResponse.json({ error: 'Rate limit reached. Send no more than one campaign per minute or three per hour.' }, { status: 429 })
-    }
     const smsBody = composedMessage
     let deliveries: Delivery[]
 
@@ -204,7 +198,7 @@ export async function POST(request: Request) {
       successfulMessages: successful,
       failedMessages: failed,
       status,
-      initiatedBy: staff.email.toLowerCase(),
+      initiatedBy: operatorKey,
       recipients: deliveries.map(({ student, ok, deliveryStatus, providerId, error }) => ({
         studentId: student._id,
         fullName: student.fullName,
@@ -241,6 +235,7 @@ export async function POST(request: Request) {
       notification: { ...campaign.toObject(), recipients: campaign.recipients.map((recipient: any) => ({ ...recipient.toObject(), phone: maskPhone(recipient.phone) })) },
       channel: input.channel,
       total: students.length,
+      summary: `${successful} sent, ${failed} failed`,
       accepted: successful,
       failed,
       skipped,

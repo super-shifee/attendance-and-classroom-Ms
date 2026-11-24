@@ -123,7 +123,7 @@ export default function NotificationCenter() {
       const provider = channel === 'SMS' ? "Africa's Talking" : 'OneSignal'
       setResult({
         tone: data.failed || data.skipped ? 'error' : 'success',
-        text: `Campaign complete: ${data.total} selected; ${data.accepted} accepted by ${provider}, ${data.failed} failed, ${data.skipped} skipped. Provider acceptance does not confirm device delivery.`,
+        text: `Campaign complete: ${data.summary || `${data.accepted} sent, ${data.failed} failed`}${data.skipped ? `, ${data.skipped} skipped` : ''}. ${provider} acceptance does not confirm device delivery.`,
         details: data.results,
       })
       setSelectedIds([])
