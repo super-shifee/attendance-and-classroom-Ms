@@ -1,18 +1,22 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
-import { connectDb, Course, InAppNotification, Notification, SmsDelivery, Student, StudentPushSubscription } from '@/lib/models'
+import { getCurrentStaff, isSameOriginRequest } from '@/lib/auth'
+import { BroadcastAttempt, connectDb, Course, InAppNotification, Notification, SmsDelivery, Student, StudentPushSubscription } from '@/lib/models'
 import { normalizeEthiopianPhone, sendSms, smsConfigured, smsConfigurationMessage } from '@/lib/sms'
 
-const ONESIGNAL_APP_ID = '956413db-8195-423e-a673-4eea2845ca7d'
+const ONESIGNAL_APP_ID = () => process.env.ONESIGNAL_APP_ID?.trim()
+const MAX_RECIPIENTS = 200
 const studentProjection = '_id fullName ugr phoneNumber phone department'
+const cleanText = (value: string) => value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim()
+const boundedText = (maximum: number, required = false) => z.string().max(maximum).transform(cleanText).pipe(required ? z.string().min(1).max(maximum) : z.string().max(maximum))
 const requestSchema = z.object({
-  title: z.string().trim().min(1).max(160),
-  message: z.string().trim().min(1).max(1000),
+  title: boundedText(160, true),
+  message: boundedText(1000, true),
   channel: z.enum(['SMS', 'PUSH']),
-  studentIds: z.array(z.string().regex(/^[a-f\d]{24}$/i)).min(1).max(50),
-  className: z.string().trim().max(120).optional().default(''),
-  roomNumber: z.string().trim().max(80).optional().default(''),
-  classStartTime: z.string().trim().max(80).optional().default(''),
+  studentIds: z.array(z.string().regex(/^[a-f\d]{24}$/i)).min(1).max(MAX_RECIPIENTS),
+  className: boundedText(120).optional().default(''),
+  roomNumber: boundedText(80).optional().default(''),
+  classStartTime: boundedText(80).optional().default(''),
 })
 
 type Delivery = { student: any; ok: boolean; deliveryStatus: 'ACCEPTED' | 'FAILED' | 'SKIPPED' | 'NO_SUBSCRIPTION'; providerId?: string; error?: string }
@@ -26,9 +30,9 @@ function deliveryMessage(input: z.infer<typeof requestSchema>) {
   const details = [
     input.className && `Class: ${input.className}`,
     input.roomNumber && `Room: ${input.roomNumber}`,
-    input.classStartTime && `Class starts: ${input.classStartTime}`,
+    input.classStartTime && `Time: ${input.classStartTime}`,
   ].filter(Boolean)
-  return details.length ? `${input.message}\n\n${details.join('\n')}` : input.message
+  return `${input.title}: ${input.message}${details.length ? ` | ${details.join(' | ')}` : ''}`
 }
 
 async function withConcurrency<T, R>(items: T[], concurrency: number, task: (item: T) => Promise<R>) {
@@ -48,7 +52,7 @@ async function sendPush(subscriptionId: string, title: string, message: string) 
     method: 'POST',
     headers: { Authorization: `Key ${process.env.ONESIGNAL_REST_API_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      app_id: ONESIGNAL_APP_ID,
+      app_id: ONESIGNAL_APP_ID(),
       include_subscription_ids: [subscriptionId],
       headings: { en: title },
       contents: { en: message },
@@ -65,9 +69,13 @@ async function sendPush(subscriptionId: string, title: string, message: string) 
 
 export async function GET(request: Request) {
   try {
-    await connectDb()
     const params = new URL(request.url).searchParams
     const studentId = params.get('studentId')
+    if (!studentId) {
+      const staff = await getCurrentStaff()
+      if (!staff) return NextResponse.json({ error: 'Sign in is required.' }, { status: 401 })
+    }
+    await connectDb()
     const campaignId = params.get('campaignId')
     if (campaignId) {
       const campaign = await Notification.findById(campaignId).select('_id').lean()
@@ -97,8 +105,8 @@ export async function GET(request: Request) {
     return NextResponse.json({
       notifications: safeHistory,
       configured: smsConfigured(),
-      pushConfigured: Boolean(process.env.ONESIGNAL_REST_API_KEY),
-      pushConfigurationMessage: 'Set ONESIGNAL_REST_API_KEY as a server-only Vercel environment variable.',
+      pushConfigured: Boolean(process.env.ONESIGNAL_REST_API_KEY && ONESIGNAL_APP_ID()),
+      pushConfigurationMessage: 'Set ONESIGNAL_REST_API_KEY and ONESIGNAL_APP_ID as server-only Vercel environment variables.',
       courses,
       departments: departments.filter(Boolean),
       students: students.map((student: any) => ({
@@ -106,7 +114,6 @@ export async function GET(request: Request) {
         department: student.department, phoneNumber: student.phoneNumber || student.phone || '',
         pushSubscriptionId: subscriptionsByStudent.get(String(student._id)) ?? '',
       })),
-      testingOnly: true,
     })
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : 'Could not load notification data.' }, { status: 500 })
@@ -114,27 +121,36 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!isSameOriginRequest(request)) return NextResponse.json({ error: 'Request origin is not allowed.' }, { status: 403 })
   try {
+    const staff = await getCurrentStaff()
+    if (!staff) return NextResponse.json({ error: 'Sign in is required.' }, { status: 401 })
     const input = requestSchema.parse(await request.json())
     if (new Set(input.studentIds).size !== input.studentIds.length) return NextResponse.json({ error: 'The selected recipient list contains duplicates.' }, { status: 400 })
     if (input.channel === 'SMS' && !smsConfigured()) return NextResponse.json({ error: `SMS gateway is not configured. ${smsConfigurationMessage}` }, { status: 503 })
-    if (input.channel === 'PUSH' && !process.env.ONESIGNAL_REST_API_KEY) return NextResponse.json({ error: 'OneSignal push is not configured. Set ONESIGNAL_REST_API_KEY as a server-only Vercel environment variable.' }, { status: 503 })
+    if (input.channel === 'PUSH' && (!process.env.ONESIGNAL_REST_API_KEY || !ONESIGNAL_APP_ID())) return NextResponse.json({ error: 'OneSignal push is not configured. Set ONESIGNAL_REST_API_KEY and ONESIGNAL_APP_ID as server-only Vercel environment variables.' }, { status: 503 })
 
     await connectDb()
-    const operatorIp = request.headers.get('x-real-ip') || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown-operator'
-    const operatorKey = `testing-operator:${operatorIp}`
-    const hourAgo = new Date(Date.now() - 60 * 60 * 1000)
-    const lastMinute = new Date(Date.now() - 60 * 1000)
-    const recentCampaigns = await Notification.countDocuments({ initiatedBy: operatorKey, createdAt: { $gte: hourAgo } })
-    const lastCampaign = await Notification.findOne({ initiatedBy: operatorKey, createdAt: { $gte: lastMinute } }).select('_id').lean()
-    if (lastCampaign || recentCampaigns >= 3) return NextResponse.json({ error: 'Testing rate limit reached. Wait at least one minute between campaigns and send no more than three campaigns per hour.' }, { status: 429 })
-
     const selectedStudents = await Student.find({ _id: { $in: input.studentIds } }).select(studentProjection).lean()
     if (selectedStudents.length !== input.studentIds.length) return NextResponse.json({ error: 'One or more selected students were not found in the registered-student database.' }, { status: 404 })
     const studentsById = new Map(selectedStudents.map((student: any) => [String(student._id), student]))
     const students = input.studentIds.map((id) => studentsById.get(id)!)
     const composedMessage = deliveryMessage(input)
-    const smsBody = `${input.title}\n\n${composedMessage}`
+    if (input.channel === 'SMS' && Array.from(composedMessage).length > 480) return NextResponse.json({ error: 'The composed SMS must be 480 characters or fewer, including the title and optional class details.' }, { status: 400 })
+    const now = new Date()
+    let attempt
+    try {
+      attempt = await BroadcastAttempt.create({ userId: staff.id, minuteBucket: String(Math.floor(now.getTime() / 60_000)), expiresAt: new Date(now.getTime() + 60 * 60 * 1000) })
+    } catch (cause: any) {
+      if (cause?.code === 11000) return NextResponse.json({ error: 'Rate limit reached. Send no more than one campaign per minute or three per hour.' }, { status: 429 })
+      throw cause
+    }
+    const recentAttempts = await BroadcastAttempt.countDocuments({ userId: staff.id, createdAt: { $gte: new Date(now.getTime() - 60 * 60 * 1000) } })
+    if (recentAttempts > 3) {
+      await BroadcastAttempt.deleteOne({ _id: attempt._id })
+      return NextResponse.json({ error: 'Rate limit reached. Send no more than one campaign per minute or three per hour.' }, { status: 429 })
+    }
+    const smsBody = composedMessage
     let deliveries: Delivery[]
 
     if (input.channel === 'SMS') {
@@ -188,7 +204,7 @@ export async function POST(request: Request) {
       successfulMessages: successful,
       failedMessages: failed,
       status,
-      initiatedBy: operatorKey,
+      initiatedBy: staff.email.toLowerCase(),
       recipients: deliveries.map(({ student, ok, deliveryStatus, providerId, error }) => ({
         studentId: student._id,
         fullName: student.fullName,
@@ -231,7 +247,8 @@ export async function POST(request: Request) {
       results: deliveries.map(({ student, deliveryStatus, ok, error }) => ({ studentName: student.fullName, ugr: student.ugr, deliveryStatus, acceptedByProvider: ok, error })),
     }, { status: 201 })
   } catch (error) {
+    const isInputError = error instanceof z.ZodError || error instanceof SyntaxError
     const message = error instanceof z.ZodError ? error.issues[0]?.message : error instanceof Error ? error.message : 'Notification could not be sent.'
-    return NextResponse.json({ error: message }, { status: 400 })
+    return NextResponse.json({ error: message }, { status: isInputError ? 400 : 500 })
   }
 }

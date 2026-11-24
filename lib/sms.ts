@@ -12,6 +12,7 @@ export function smsConfigured() {
   return Boolean(configuration.username() && configuration.apiKey() && configuration.senderId())
 }
 
+// To switch to AfroMessage or another Ethiopian gateway, replace this function's request and response parsing while keeping its sendSms(to, message) contract.
 export async function sendSms(to: string, message: string): Promise<SmsResult> {
   if (!smsConfigured()) return { ok: false, error: `SMS gateway is not configured. ${smsConfigurationMessage}` }
   try {
@@ -40,9 +41,9 @@ export async function sendSms(to: string, message: string): Promise<SmsResult> {
 }
 
 export function normalizeEthiopianPhone(value: unknown) {
-  const digits = String(value ?? '').replace(/[^\d+]/g, '')
+  const digits = String(value ?? '').replace(/\D/g, '')
   if (/^09\d{8}$/.test(digits)) return `+251${digits.slice(1)}`
+  if (/^9\d{8}$/.test(digits)) return `+251${digits}`
   if (/^2519\d{8}$/.test(digits)) return `+${digits}`
-  if (/^\+2519\d{8}$/.test(digits)) return digits
   return null
 }

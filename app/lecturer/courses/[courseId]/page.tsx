@@ -1,18 +1,27 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import mongoose from 'mongoose'
-import { AttendanceRecord, AttendanceSession, Course, Student, connectDb } from '@/lib/models'
+import { AttendanceRecord, AttendanceSession, Course, Lecturer, Student, connectDb } from '@/lib/models'
+import { getCurrentStaff } from '@/lib/auth'
+import { redirect } from 'next/navigation'
 import CourseStudentsAttendance from '@/components/course-students-attendance'
 
 export const dynamic = 'force-dynamic'
 
 export default async function CourseDetailsPage({ params }: { params: Promise<{ courseId: string }> }) {
+  const staff = await getCurrentStaff()
+  if (!staff) redirect('/sign-in')
+  if (staff.role !== 'LECTURER' && staff.role !== 'ADMIN') redirect('/sign-in')
   const { courseId } = await params
   if (!mongoose.Types.ObjectId.isValid(courseId)) notFound()
   await connectDb()
 
   const course = await Course.findById(courseId).populate('lecturerId', 'fullName staffId').lean()
   if (!course) notFound()
+  if (staff.role !== 'ADMIN') {
+    const lecturer = await Lecturer.findOne({ userId: staff.id }).select('_id').lean()
+    if (!lecturer || String((course.lecturerId as any)?._id ?? course.lecturerId) !== String(lecturer._id)) notFound()
+  }
 
   const [registeredStudents, assignedStudents, sessions, attendanceRecords] = await Promise.all([
     Student.find({ registeredCourseIds: course._id }).select('_id fullName ugr department').lean(),
