@@ -36,6 +36,7 @@ type ApiData = {
   configured: boolean
   smsConfigurationMessage: string
   smsTestMode: boolean
+  broadcastTestOnly: boolean
   pushConfigured: boolean
   pushConfigurationMessage: string
 }
@@ -96,6 +97,7 @@ export default function NotificationCenter() {
   const pushConfigMessage = data?.pushConfigurationMessage || 'Configure the OneSignal server credentials before sending push notifications.'
   const smsConfigMessage = data?.smsConfigurationMessage || 'Configure SMSHUB_API_KEY on the server before sending SMS.'
   const smsTestMode = data?.smsTestMode === true
+  const broadcastTestOnly = data?.broadcastTestOnly ?? true
 
   useEffect(() => {
     setSubscriptionDrafts(Object.fromEntries(students.map((student) => [student._id, student.pushSubscriptionId || ''])))
@@ -129,7 +131,7 @@ export default function NotificationCenter() {
   const pushSubscribers = students.filter((student) => student.pushSubscriptionId).length
   const needsSms = channel === 'SMS' || channel === 'BOTH'
   const needsPush = channel === 'PUSH' || channel === 'BOTH'
-  const canSend = !busy && Boolean(courseId) && selectedIds.length > 0 && selectedIds.length <= MAX_RECIPIENTS && Boolean(title.trim()) && Boolean(message.trim()) && (!needsSms || configured === true) && (!needsPush || pushConfigured === true)
+  const canSend = !busy && Boolean(courseId) && selectedIds.length > 0 && selectedIds.length <= MAX_RECIPIENTS && Boolean(title.trim()) && Boolean(message.trim()) && (!needsSms || configured === true) && (!needsPush || (pushConfigured === true && !broadcastTestOnly)) && (!broadcastTestOnly || smsTestMode || selectedIds.length === 1)
   const loadError = dashboardError || courseError
 
   function toggleStudent(id: string) {
@@ -192,6 +194,8 @@ export default function NotificationCenter() {
     if (!title.trim()) return setResult({ tone: 'error', text: 'Enter an announcement title.' })
     if (!message.trim()) return setResult({ tone: 'error', text: 'Write an announcement before sending.' })
     if (needsSms && !configured) return setResult({ tone: 'error', text: smsConfigMessage })
+    if (needsPush && broadcastTestOnly) return setResult({ tone: 'error', text: 'Push is disabled while the broadcast test guard is active. Add lecturer authentication before removing the guard.' })
+    if (broadcastTestOnly && !smsTestMode && selectedIds.length !== 1) return setResult({ tone: 'error', text: 'Live test-only mode allows one SMS recipient at a time.' })
     if (needsPush && !pushConfigured) return setResult({ tone: 'error', text: pushConfigMessage })
 
     const channelName = channel === 'BOTH' ? 'SMS and push' : channel === 'SMS' ? 'SMS' : 'push notifications'
@@ -236,6 +240,7 @@ export default function NotificationCenter() {
       {configured === false && needsSms && <div role="status" className="mb-4 rounded-xl border border-[#f0dfae] bg-[#fff9e8] p-4 text-sm text-[#765d1a]"><b>SMSHub is not configured.</b><span className="mt-1 block text-xs">{smsConfigMessage}</span></div>}
       {pushConfigured === false && needsPush && <div role="status" className="mb-4 rounded-xl border border-[#f0dfae] bg-[#fff9e8] p-4 text-sm text-[#765d1a]"><b>OneSignal is not configured.</b><span className="mt-1 block text-xs">{pushConfigMessage}</span></div>}
       {smsTestMode && <div role="status" className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900"><b>SMS test mode is on.</b><span className="mt-1 block text-xs">Requests use SMSHub&apos;s validation endpoint; no carrier SMS is sent and no credits are charged.</span></div>}
+      {broadcastTestOnly && <div role="status" className="mb-4 rounded-xl border border-violet-200 bg-violet-50 p-4 text-sm text-violet-900"><b>Live broadcast guard is on.</b><span className="mt-1 block text-xs">Live mode is restricted to one SMS sent to TEST_PHONE_NUMBER; push is disabled. Keep this guard on until lecturer authentication is added.</span></div>}
       {loadError && <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{loadError instanceof Error ? loadError.message : 'Could not load notification data.'}</div>}
 
       <label className="mb-4 block text-xs font-bold">Course<select value={courseId} onChange={(event) => { setCourseId(event.target.value); setSelectedIds([]); setQuery(''); setResult(null) }} className="mt-2 h-11 w-full rounded-xl border border-[#e0e1ea] bg-white px-3 text-sm font-normal outline-none focus:border-[#5046e5]"><option value="">Select a course</option>{(data?.courses || []).map((course) => <option value={course._id} key={course._id}>{course.code} · {course.name} — {course.lecturerName}</option>)}</select></label>
@@ -257,7 +262,7 @@ export default function NotificationCenter() {
       <div className="mt-6 flex flex-col gap-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="text-xs font-bold">Announcement title<input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={160} className="mt-2 w-full rounded-xl border px-3 py-3 text-sm font-normal outline-none focus:border-[#5046e5]" placeholder="e.g. Web Development Class Starting!" /></label>
-          <label className="text-xs font-bold">Delivery method<select value={channel} onChange={(event) => setChannel(event.target.value as DeliveryChannel)} className="mt-2 w-full rounded-xl border bg-white px-3 py-3 text-sm font-normal"><option value="SMS">SMS · SMSHub</option><option value="PUSH">OneSignal Push</option><option value="BOTH" disabled={smsTestMode}>SMS and Push{smsTestMode ? ' (unavailable in SMS test mode)' : ''}</option></select></label>
+          <label className="text-xs font-bold">Delivery method<select value={channel} onChange={(event) => setChannel(event.target.value as DeliveryChannel)} className="mt-2 w-full rounded-xl border bg-white px-3 py-3 text-sm font-normal"><option value="SMS">SMS · SMSHub</option><option value="PUSH" disabled={broadcastTestOnly}>OneSignal Push{broadcastTestOnly ? ' (disabled by test guard)' : ''}</option><option value="BOTH" disabled={smsTestMode || broadcastTestOnly}>SMS and Push{smsTestMode ? ' (unavailable in SMS test mode)' : broadcastTestOnly ? ' (disabled by test guard)' : ''}</option></select></label>
         </div>
         <label className="text-xs font-bold">Announcement<textarea value={message} onChange={(event) => setMessage(event.target.value)} maxLength={1000} className="mt-2 min-h-28 w-full resize-y rounded-xl border px-3 py-3 text-sm font-normal outline-none focus:border-[#5046e5]" placeholder="Dear students, your class is starting now. Please come to the lab." /><span className="mt-1 block text-right text-[10px] font-normal text-[#999baa]">{message.length}/1000</span></label>
         <div className="grid gap-4 sm:grid-cols-3"><label className="text-xs font-bold">Class name<input value={className} onChange={(event) => setClassName(event.target.value)} maxLength={120} className="mt-2 w-full rounded-xl border px-3 py-3 text-sm font-normal" placeholder="Optional" /></label><label className="text-xs font-bold">Room number<input value={roomNumber} onChange={(event) => setRoomNumber(event.target.value)} maxLength={80} className="mt-2 w-full rounded-xl border px-3 py-3 text-sm font-normal" placeholder="Optional" /></label><label className="text-xs font-bold">Class start time<input type="time" value={classStartTime} onChange={(event) => setClassStartTime(event.target.value)} className="mt-2 w-full rounded-xl border px-3 py-3 text-sm font-normal" /></label></div>

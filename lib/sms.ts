@@ -15,6 +15,7 @@ export type SmsResult = {
 const SMSHUB_BASE_URL = 'https://smshub.et'
 const apiKey = () => process.env.SMSHUB_API_KEY?.trim()
 export const smsTestMode = () => process.env.SMSHUB_TEST_MODE?.trim().toLowerCase() !== 'false'
+export const broadcastTestOnly = () => process.env.BROADCAST_TEST_ONLY?.trim().toLowerCase() !== 'false'
 export const smsConfigurationMessage = 'Set SMSHUB_API_KEY as a server-only Vercel environment variable.'
 
 export function smsConfigured() {

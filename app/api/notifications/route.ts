@@ -3,7 +3,7 @@ import { start } from 'workflow/api'
 import { z } from 'zod'
 import { connectDb, Course, InAppNotification, Notification, SmsDelivery, Student, StudentPushSubscription } from '@/lib/models'
 import { pushConfigured } from '@/lib/onesignal'
-import { normalizeEthiopianPhone, smsConfigured, smsConfigurationMessage, smsTestMode } from '@/lib/sms'
+import { broadcastTestOnly, normalizeEthiopianPhone, smsConfigured, smsConfigurationMessage, smsTestMode } from '@/lib/sms'
 import { deliverBroadcastWorkflow } from '@/workflows/broadcast'
 
 const MAX_RECIPIENTS = 200
@@ -127,6 +127,7 @@ export async function GET(request: Request) {
       configured: smsConfigured(),
       smsConfigurationMessage,
       smsTestMode: smsTestMode(),
+      broadcastTestOnly: broadcastTestOnly(),
       pushConfigured: pushConfigured(),
       pushConfigurationMessage: 'Set ONESIGNAL_REST_API_KEY and ONESIGNAL_APP_ID as server-only Vercel environment variables.',
       courses: courses.map((course: any) => ({
@@ -209,7 +210,7 @@ export async function POST(request: Request) {
     if (!students.length) return NextResponse.json({ error: 'This course has no selected students.' }, { status: 400 })
 
     const studentRecords = students as any[]
-    if (process.env.BROADCAST_TEST_ONLY?.trim().toLowerCase() === 'true') {
+    if (broadcastTestOnly()) {
       if (input.channel !== 'SMS') return NextResponse.json({ error: 'Test-only broadcast mode allows SMS only; push is disabled until the guard is removed.' }, { status: 403 })
       if (!smsTestMode()) {
         const allowedPhone = normalizeEthiopianPhone(process.env.TEST_PHONE_NUMBER)
