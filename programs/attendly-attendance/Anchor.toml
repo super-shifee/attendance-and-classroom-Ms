@@ -1,0 +1,17 @@
+[toolchain]
+anchor_version = "1.2.2"
+solana_version = "4.1.2"
+package_manager = "pnpm"
+
+[programs.localnet]
+attendly_attendance = "Aipf9SfbDw7aqZZz1hFjMzrywprsxt2rpXugrdg821Ah"
+
+[programs.devnet]
+attendly_attendance = "Aipf9SfbDw7aqZZz1hFjMzrywprsxt2rpXugrdg821Ah"
+
+[provider]
+cluster = "Devnet"
+wallet = "~/.config/solana/id.json"
+
+[workspace]
+members = ["."]

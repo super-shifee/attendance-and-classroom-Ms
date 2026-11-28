@@ -14,3 +14,7 @@ node_modules
 .next/
 .DS_Store
 /.swc
+
+# Solana program build artifacts
+/programs/attendly-attendance/target/
+/programs/attendly-attendance/.anchor/

@@ -8,10 +8,12 @@
     "build": "next build",
     "start": "next start",
     "test:sms": "node --experimental-strip-types --test scripts/sms-hub.test.mjs",
+    "test:solana": "node --experimental-strip-types --test scripts/solana-attendance.test.mjs",
     "seed:attendance": "node --env-file-if-exists=/vercel/share/.env.project scripts/seed-attendance.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",
+    "@solana/web3.js": "^1.99.0",
     "@vercel/analytics": "1.6.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

@@ -1,0 +1,21 @@
+[package]
+name = "attendly_attendance"
+version = "0.1.0"
+description = "Privacy-preserving attendance commitments for Attendly"
+edition = "2021"
+build = "build.rs"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "attendly_attendance"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build"]
+
+[dependencies]
+anchor-lang = "1.2.2"
