@@ -6,9 +6,9 @@ fn main() {
         .expect("SOLANA_AUTHORITY_PUBLIC_KEY is required to build the Anchor program");
     let valid_base58 = authority.len() >= 32
         && authority.len() <= 44
-        && authority
-            .chars()
-            .all(|character| "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".contains(character));
+        && authority.chars().all(|character| {
+            "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".contains(character)
+        });
     if !valid_base58 {
         panic!("SOLANA_AUTHORITY_PUBLIC_KEY must be a base58 Solana public key");
     }

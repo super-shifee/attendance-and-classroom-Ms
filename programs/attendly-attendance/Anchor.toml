@@ -3,15 +3,22 @@ anchor_version = "1.2.2"
 solana_version = "4.1.2"
 package_manager = "pnpm"
 
-[programs.localnet]
-attendly_attendance = "Aipf9SfbDw7aqZZz1hFjMzrywprsxt2rpXugrdg821Ah"
+[features]
+resolution = true
+skip-lint = false
 
 [programs.devnet]
-attendly_attendance = "Aipf9SfbDw7aqZZz1hFjMzrywprsxt2rpXugrdg821Ah"
+attendly_attendance = "CK8MRJ2A7Ao9bNh61uNM91EX9nLFkXJY1TKRyphLSd1"
+
+[programs.localnet]
+attendly_attendance = "CK8MRJ2A7Ao9bNh61uNM91EX9nLFkXJY1TKRyphLSd1"
 
 [provider]
-cluster = "Devnet"
+cluster = "devnet"
 wallet = "~/.config/solana/id.json"
 
 [workspace]
 members = ["."]
+
+[scripts]
+test = "cargo test"

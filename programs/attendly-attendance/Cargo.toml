@@ -15,7 +15,23 @@ cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []
 no-log-ix-name = []
+anchor-debug = []
+custom-heap = []
+custom-panic = []
 idl-build = ["anchor-lang/idl-build"]
 
 [dependencies]
 anchor-lang = "1.2.2"
+
+[dev-dependencies]
+litesvm = "0.15.0"
+solana-keypair = "3.0.0"
+solana-message = "4"
+solana-signer = "3"
+solana-transaction = "4"
+
+[profile.release]
+overflow-checks = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

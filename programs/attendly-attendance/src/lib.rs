@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 
 include!(concat!(env!("OUT_DIR"), "/authority.rs"));
 
-declare_id!("Aipf9SfbDw7aqZZz1hFjMzrywprsxt2rpXugrdg821Ah");
+declare_id!("CK8MRJ2A7Ao9bNh61uNM91EX9nLFkXJY1TKRyphLSd1");
 
 #[program]
 pub mod attendly_attendance {
@@ -13,10 +13,7 @@ pub mod attendly_attendance {
         Ok(())
     }
 
-    pub fn anchor_attendance(
-        ctx: Context<AnchorAttendance>,
-        commitment: [u8; 32],
-    ) -> Result<()> {
+    pub fn anchor_attendance(ctx: Context<AnchorAttendance>, commitment: [u8; 32]) -> Result<()> {
         ctx.accounts.attendance_anchor.commitment = commitment;
         Ok(())
     }
