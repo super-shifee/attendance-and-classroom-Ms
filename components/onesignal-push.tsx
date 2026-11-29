@@ -4,8 +4,7 @@ import { useCallback, useRef, useState } from 'react'
 import Script from 'next/script'
 import { Bell, BellRing } from 'lucide-react'
 
-const ONESIGNAL_APP_ID = '956413db-8195-423e-a673-4eea2845ca7d'
-const ONESIGNAL_SITE_ORIGIN = 'https://attendly-one-weld.vercel.app'
+const ONESIGNAL_APP_ID = process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID
 
 type PushSubscriptionEvent = { current: { optedIn: boolean; id?: string | null } }
 type OneSignalInstance = {
@@ -36,7 +35,7 @@ export default function OneSignalPush() {
     if (initializationQueued.current) return
     initializationQueued.current = true
 
-    if (window.location.origin !== ONESIGNAL_SITE_ORIGIN || !('Notification' in window)) {
+    if (!ONESIGNAL_APP_ID || !('Notification' in window)) {
       setPushState('error')
       return
     }
@@ -72,7 +71,7 @@ export default function OneSignalPush() {
     })
   }, [])
 
-  if (pushState === 'error') return null
+  if (pushState === 'error') return <div role="status" className="fixed bottom-4 right-4 z-40 max-w-sm rounded-2xl border border-amber-200 bg-white px-4 py-3 text-sm text-amber-900 shadow-lg">Push notifications are unavailable here. Check that this site is registered in OneSignal and that browser notifications are supported.</div>
 
   return <>
     <Script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" strategy="afterInteractive" onReady={initialize} />
