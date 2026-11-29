@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { normalizeEthiopianPhone, sendSms } from '../lib/sms.ts'
-import { sendOneSignal } from '../lib/onesignal.ts'
+import { sendOneSignal, sendOneSignalToAll } from '../lib/onesignal.ts'
+import { authorizeNotificationAdmin } from '../lib/notification-admin.ts'
 
 const originalFetch = globalThis.fetch
 const originalApiKey = process.env.SMSHUB_API_KEY
 const originalTestMode = process.env.SMSHUB_TEST_MODE
 const originalOneSignalKey = process.env.ONESIGNAL_REST_API_KEY
-const originalOneSignalApp = process.env.ONESIGNAL_APP_ID
+const originalOneSignalApp = process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID
+const originalNotificationAdminSecret = process.env.NOTIFICATION_ADMIN_SECRET
 
 afterEach(() => {
   globalThis.fetch = originalFetch
@@ -17,8 +19,10 @@ afterEach(() => {
   else process.env.SMSHUB_TEST_MODE = originalTestMode
   if (originalOneSignalKey === undefined) delete process.env.ONESIGNAL_REST_API_KEY
   else process.env.ONESIGNAL_REST_API_KEY = originalOneSignalKey
-  if (originalOneSignalApp === undefined) delete process.env.ONESIGNAL_APP_ID
-  else process.env.ONESIGNAL_APP_ID = originalOneSignalApp
+  if (originalOneSignalApp === undefined) delete process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID
+  else process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID = originalOneSignalApp
+  if (originalNotificationAdminSecret === undefined) delete process.env.NOTIFICATION_ADMIN_SECRET
+  else process.env.NOTIFICATION_ADMIN_SECRET = originalNotificationAdminSecret
 })
 
 test('normalizes Ethio Telecom and Safaricom numbers to E.164', () => {
@@ -127,7 +131,7 @@ test('does not call the provider when its key is missing', async () => {
 
 test('keeps OneSignal credentials on the server and records a provider failure', async () => {
   process.env.ONESIGNAL_REST_API_KEY = 'onesignal_test_mock'
-  process.env.ONESIGNAL_APP_ID = 'app_test_mock'
+  process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID = 'app_test_mock'
   let authorization = ''
   globalThis.fetch = async (_url, init) => {
     authorization = init.headers.Authorization
@@ -144,11 +148,46 @@ test('keeps OneSignal credentials on the server and records a provider failure',
 
 test('marks temporary OneSignal failures retryable without a real request', async () => {
   process.env.ONESIGNAL_REST_API_KEY = 'onesignal_test_mock'
-  process.env.ONESIGNAL_APP_ID = 'app_test_mock'
+  process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID = 'app_test_mock'
   globalThis.fetch = async () => new Response(JSON.stringify({ message: 'temporary failure' }), { status: 503 })
 
   const result = await sendOneSignal('subscription-id', 'Class', 'Starting now')
 
   assert.equal(result.ok, false)
   assert.equal(result.retryable, true)
+})
+
+test('targets the OneSignal Subscribed Users segment for global push', async () => {
+  process.env.ONESIGNAL_REST_API_KEY = 'onesignal_test_mock'
+  process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID = 'app_test_mock'
+  let sentBody
+  globalThis.fetch = async (_url, init) => {
+    sentBody = JSON.parse(init.body)
+    return new Response(JSON.stringify({ id: 'notification_mock' }), { status: 200 })
+  }
+
+  const result = await sendOneSignalToAll('Campus update', 'Class starts at 10.')
+
+  assert.equal(result.ok, true)
+  assert.deepEqual(sentBody.included_segments, ['Subscribed Users'])
+  assert.equal(sentBody.target_channel, 'push')
+  assert.equal(sentBody.app_id, 'app_test_mock')
+  assert.equal(sentBody.headings.en, 'Campus update')
+  assert.equal(sentBody.contents.en, 'Class starts at 10.')
+})
+
+test('requires the server-side notification admin secret and rejects cross-origin sends', () => {
+  process.env.NOTIFICATION_ADMIN_SECRET = 'a'.repeat(40)
+  const unauthorized = authorizeNotificationAdmin(new Request('https://attendly.example/api/notifications/broadcast'))
+  assert.equal(unauthorized?.status, 401)
+
+  const crossOrigin = authorizeNotificationAdmin(new Request('https://attendly.example/api/notifications/broadcast', {
+    headers: { origin: 'https://attacker.example', authorization: `Bearer ${'a'.repeat(40)}` },
+  }))
+  assert.equal(crossOrigin?.status, 403)
+
+  const authorized = authorizeNotificationAdmin(new Request('https://attendly.example/api/notifications/broadcast', {
+    headers: { origin: 'https://attendly.example', authorization: `Bearer ${'a'.repeat(40)}` },
+  }))
+  assert.equal(authorized, null)
 })

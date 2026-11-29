@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { start } from 'workflow/api'
 import { z } from 'zod'
 import { connectDb, Course, InAppNotification, Notification, SmsDelivery, Student, StudentPushSubscription } from '@/lib/models'
+import { authorizeNotificationAdmin } from '@/lib/notification-admin'
 import { pushConfigured } from '@/lib/onesignal'
 import { broadcastTestOnly, normalizeEthiopianPhone, smsConfigured, smsConfigurationMessage, smsTestMode } from '@/lib/sms'
 import { deliverBroadcastWorkflow } from '@/workflows/broadcast'
@@ -129,7 +130,7 @@ export async function GET(request: Request) {
       smsTestMode: smsTestMode(),
       broadcastTestOnly: broadcastTestOnly(),
       pushConfigured: pushConfigured(),
-      pushConfigurationMessage: 'Set ONESIGNAL_REST_API_KEY and ONESIGNAL_APP_ID as server-only Vercel environment variables.',
+      pushConfigurationMessage: 'Set NEXT_PUBLIC_ONESIGNAL_APP_ID and server-only ONESIGNAL_REST_API_KEY in the project environment.',
       courses: courses.map((course: any) => ({
         _id: String(course._id), code: course.code, name: course.name,
         lecturerName: course.lecturerId?.fullName || 'Course lecturer',
@@ -177,16 +178,18 @@ async function initialCampaignResponse(campaignId: string, statusCode = 202) {
 }
 
 export async function POST(request: Request) {
+  const authorizationError = authorizeNotificationAdmin(request)
+  if (authorizationError) return authorizationError
+
   let campaignId = ''
   let requestId = ''
   try {
     const input = requestSchema.parse(await request.json())
     requestId = input.requestId
-    const wantsSms = input.channel === 'SMS' || input.channel === 'BOTH'
-    const wantsPush = input.channel === 'PUSH' || input.channel === 'BOTH'
-    if (smsTestMode() && input.channel === 'BOTH') return NextResponse.json({ error: 'SMS test mode validates SMS only. Disable it before sending both channels.' }, { status: 400 })
-    if (wantsSms && !smsConfigured()) return NextResponse.json({ error: smsConfigurationMessage }, { status: 503 })
-    if (wantsPush && !pushConfigured()) return NextResponse.json({ error: 'Set ONESIGNAL_REST_API_KEY and ONESIGNAL_APP_ID as server-only Vercel environment variables.' }, { status: 503 })
+    if (input.channel !== 'SMS') return NextResponse.json({ error: 'Course-specific push is disabled until lecturer identity and course ownership are authenticated. Use the admin-authorized all-subscribers push broadcast instead.' }, { status: 403 })
+    const wantsSms = true
+    const wantsPush = false
+    if (!smsConfigured()) return NextResponse.json({ error: smsConfigurationMessage }, { status: 503 })
 
     await connectDb()
     const duplicate = await Notification.findOne({ idempotencyKey: input.requestId }).select('_id').lean()
@@ -210,15 +213,12 @@ export async function POST(request: Request) {
     if (!students.length) return NextResponse.json({ error: 'This course has no selected students.' }, { status: 400 })
 
     const studentRecords = students as any[]
-    if (broadcastTestOnly()) {
-      if (input.channel !== 'SMS') return NextResponse.json({ error: 'Test-only broadcast mode allows SMS only; push is disabled until the guard is removed.' }, { status: 403 })
-      if (!smsTestMode()) {
-        const allowedPhone = normalizeEthiopianPhone(process.env.TEST_PHONE_NUMBER)
-        if (!allowedPhone) return NextResponse.json({ error: 'Live test mode requires a valid TEST_PHONE_NUMBER server environment variable.' }, { status: 503 })
-        if (studentRecords.length !== 1) return NextResponse.json({ error: 'Live test-only mode allows one SMS recipient.' }, { status: 403 })
-        const recipientPhone = normalizeEthiopianPhone(studentRecords[0].phoneNumber || studentRecords[0].phone)
-        if (!recipientPhone || recipientPhone !== allowedPhone) return NextResponse.json({ error: 'Live test-only mode only allows the configured test phone number.' }, { status: 403 })
-      }
+    if (broadcastTestOnly() && !smsTestMode()) {
+      const allowedPhone = normalizeEthiopianPhone(process.env.TEST_PHONE_NUMBER)
+      if (!allowedPhone) return NextResponse.json({ error: 'Live test mode requires a valid TEST_PHONE_NUMBER server environment variable.' }, { status: 503 })
+      if (studentRecords.length !== 1) return NextResponse.json({ error: 'Live test-only mode allows one SMS recipient.' }, { status: 403 })
+      const recipientPhone = normalizeEthiopianPhone(studentRecords[0].phoneNumber || studentRecords[0].phone)
+      if (!recipientPhone || recipientPhone !== allowedPhone) return NextResponse.json({ error: 'Live test-only mode only allows the configured test phone number.' }, { status: 403 })
     }
     const mappings = wantsPush
       ? await StudentPushSubscription.find({ studentId: { $in: studentRecords.map((student) => student._id) } }).select('studentId subscriptionId').lean()
