@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { error, json, requireDb } from '@/lib/attendance-api'
+import { studentVerificationRejection } from '@/lib/attempt-rate-limit'
 import { StudentPushSubscription } from '@/lib/models'
 import { verifyStudentIdentity } from '@/lib/student-identity'
 
@@ -30,6 +31,9 @@ export async function PUT(request: Request) {
   const parsed = linkSchema.safeParse(await readJson(request))
   if (!parsed.success) return error(parsed.error.issues[0]?.message ?? 'Invalid push subscription request.')
 
+  const rejection = await studentVerificationRejection(request, parsed.data.ugr)
+  if (rejection) return rejection
+
   const verification = await verifyStudentIdentity(parsed.data.ugr, parsed.data.fullName)
   if (!verification.ok) return error(verification.error, verification.status)
   const { _id: studentId, ugr } = verification.student
@@ -54,6 +58,9 @@ export async function DELETE(request: Request) {
 
   const parsed = identitySchema.safeParse(await readJson(request))
   if (!parsed.success) return error('Enter your full name and registration number (UGR).')
+
+  const rejection = await studentVerificationRejection(request, parsed.data.ugr)
+  if (rejection) return rejection
 
   const verification = await verifyStudentIdentity(parsed.data.ugr, parsed.data.fullName)
   if (!verification.ok) return error(verification.error, verification.status)

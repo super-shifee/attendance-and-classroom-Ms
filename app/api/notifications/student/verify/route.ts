@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { error, json, requireDb } from '@/lib/attendance-api'
+import { studentVerificationRejection } from '@/lib/attempt-rate-limit'
 import { createOneSignalIdentityToken } from '@/lib/onesignal'
 import { verifyStudentIdentity } from '@/lib/student-identity'
 
@@ -23,6 +24,9 @@ export async function POST(request: Request) {
   }
   const parsed = identitySchema.safeParse(body)
   if (!parsed.success) return error('Enter your full name and registration number (UGR).')
+
+  const rejection = await studentVerificationRejection(request, parsed.data.ugr)
+  if (rejection) return rejection
 
   const verification = await verifyStudentIdentity(parsed.data.ugr, parsed.data.fullName)
   if (!verification.ok) return error(verification.error, verification.status)

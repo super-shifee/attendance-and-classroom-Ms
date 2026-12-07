@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { hashPassword, verifyPassword } from '../lib/password.ts'
 import { readCookie, readLecturerSession, signLecturerSession, SESSION_TTL_SECONDS } from '../lib/lecturer-session.ts'
-import { LOCKOUT_MS, MAX_FAILED_LOGIN_ATTEMPTS, SIGN_IN_IP_LIMIT, SIGN_IN_IP_WINDOW_MS, isLockedOut, isWithinSignInLimit, lockoutAfterFailure, retryAfterSeconds, signInWindow } from '../lib/login-throttle.ts'
+import { LOCKOUT_MS, MAX_FAILED_LOGIN_ATTEMPTS, SIGN_IN_IP_LIMIT, SIGN_IN_IP_WINDOW_MS, STUDENT_VERIFY_UGR_LIMIT, STUDENT_VERIFY_UGR_WINDOW_MS, fixedWindow, isLockedOut, isWithinLimit, isWithinSignInLimit, lockoutAfterFailure, retryAfterSeconds, signInWindow } from '../lib/login-throttle.ts'
 
 test('network sign-in windows group attempts until the window ends', () => {
   const start = Date.UTC(2026, 11, 7, 12, 0, 0)
@@ -10,6 +10,14 @@ test('network sign-in windows group attempts until the window ends', () => {
   assert.equal(signInWindow(start).startMs, signInWindow(start + SIGN_IN_IP_WINDOW_MS - 1).startMs)
   assert.notEqual(signInWindow(start).startMs, signInWindow(start + SIGN_IN_IP_WINDOW_MS).startMs)
   assert.equal(signInWindow(start).endsAt.getTime(), signInWindow(start + 1).endsAt.getTime())
+})
+
+test('student verification limits count attempts within their own windows', () => {
+  const now = Date.UTC(2026, 11, 7, 12, 0, 0)
+
+  assert.equal(isWithinLimit(STUDENT_VERIFY_UGR_LIMIT, STUDENT_VERIFY_UGR_LIMIT), true)
+  assert.equal(isWithinLimit(STUDENT_VERIFY_UGR_LIMIT + 1, STUDENT_VERIFY_UGR_LIMIT), false)
+  assert.equal(fixedWindow(STUDENT_VERIFY_UGR_WINDOW_MS, now).endsAt.getTime() > now, true)
 })
 
 test('network sign-in limit allows attempts up to the cap and blocks beyond it', () => {

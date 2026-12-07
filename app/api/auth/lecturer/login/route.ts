@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { requireDb } from '@/lib/attendance-api'
 import { authenticateLecturer } from '@/lib/lecturer-auth'
 import { LECTURER_SESSION_COOKIE, SESSION_TTL_SECONDS, signLecturerSession } from '@/lib/lecturer-session'
-import { consumeSignInAttempt } from '@/lib/sign-in-rate-limit'
+import { consumeSignInAttempt } from '@/lib/attempt-rate-limit'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'

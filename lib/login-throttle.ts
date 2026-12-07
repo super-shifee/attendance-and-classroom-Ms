@@ -2,6 +2,10 @@ export const MAX_FAILED_LOGIN_ATTEMPTS = 5
 export const LOCKOUT_MS = 15 * 60 * 1000
 export const SIGN_IN_IP_LIMIT = 20
 export const SIGN_IN_IP_WINDOW_MS = 10 * 60 * 1000
+export const STUDENT_VERIFY_IP_LIMIT = 30
+export const STUDENT_VERIFY_IP_WINDOW_MS = 10 * 60 * 1000
+export const STUDENT_VERIFY_UGR_LIMIT = 10
+export const STUDENT_VERIFY_UGR_WINDOW_MS = 15 * 60 * 1000
 
 export function isLockedOut(lockedUntil: Date | null | undefined, now = Date.now()): boolean {
   return Boolean(lockedUntil) && new Date(lockedUntil as Date).getTime() > now
@@ -17,11 +21,19 @@ export function lockoutAfterFailure(failedAttempts: number, now = Date.now()): D
 }
 
 // Fixed windows: every attempt in the same window shares a key, and the counter expires when the window ends.
+export function fixedWindow(windowMs: number, now = Date.now()) {
+  const startMs = Math.floor(now / windowMs) * windowMs
+  return { startMs, endsAt: new Date(startMs + windowMs) }
+}
+
 export function signInWindow(now = Date.now()) {
-  const startMs = Math.floor(now / SIGN_IN_IP_WINDOW_MS) * SIGN_IN_IP_WINDOW_MS
-  return { startMs, endsAt: new Date(startMs + SIGN_IN_IP_WINDOW_MS) }
+  return fixedWindow(SIGN_IN_IP_WINDOW_MS, now)
+}
+
+export function isWithinLimit(attemptCount: number, limit: number): boolean {
+  return attemptCount <= limit
 }
 
 export function isWithinSignInLimit(attemptCount: number): boolean {
-  return attemptCount <= SIGN_IN_IP_LIMIT
+  return isWithinLimit(attemptCount, SIGN_IN_IP_LIMIT)
 }
