@@ -25,13 +25,19 @@ export async function POST(request: Request) {
   const parsed = loginSchema.safeParse(body)
   if (!parsed.success) return NextResponse.json({ error: 'Enter your email and password.' }, { status: 400 })
 
-  const authenticated = await authenticateLecturer(parsed.data.email, parsed.data.password)
-  if (!authenticated) return NextResponse.json({ error: 'Email or password is incorrect.' }, { status: 401 })
+  const signIn = await authenticateLecturer(parsed.data.email, parsed.data.password)
+  if (signIn.status === 'locked') {
+    return NextResponse.json(
+      { error: 'Too many failed sign-in attempts. Try again later.' },
+      { status: 429, headers: { 'Retry-After': String(signIn.retryAfterSeconds) } },
+    )
+  }
+  if (signIn.status === 'invalid') return NextResponse.json({ error: 'Email or password is incorrect.' }, { status: 401 })
 
-  const token = signLecturerSession(authenticated.userId)
+  const token = signLecturerSession(signIn.userId)
   if (!token) return NextResponse.json({ error: 'Lecturer sign-in is not configured. Set BETTER_AUTH_SECRET on the server.' }, { status: 503 })
 
-  const { _id, fullName, staffId, campus } = authenticated.lecturer
+  const { _id, fullName, staffId, campus } = signIn.lecturer
   const response = NextResponse.json({ lecturer: { _id: String(_id), fullName, staffId, campus } })
   response.cookies.set(LECTURER_SESSION_COOKIE, token, {
     httpOnly: true,

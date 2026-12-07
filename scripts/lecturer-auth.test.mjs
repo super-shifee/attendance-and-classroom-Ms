@@ -2,6 +2,24 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { hashPassword, verifyPassword } from '../lib/password.ts'
 import { readCookie, readLecturerSession, signLecturerSession, SESSION_TTL_SECONDS } from '../lib/lecturer-session.ts'
+import { LOCKOUT_MS, MAX_FAILED_LOGIN_ATTEMPTS, isLockedOut, lockoutAfterFailure, retryAfterSeconds } from '../lib/login-throttle.ts'
+
+test('locks an account only once failures reach the limit', () => {
+  const now = Date.UTC(2026, 11, 7, 12, 0, 0)
+
+  assert.equal(lockoutAfterFailure(MAX_FAILED_LOGIN_ATTEMPTS - 1, now), null)
+  assert.equal(lockoutAfterFailure(MAX_FAILED_LOGIN_ATTEMPTS, now).getTime(), now + LOCKOUT_MS)
+})
+
+test('reports lockouts only while they are in the future, with a retry delay', () => {
+  const now = Date.UTC(2026, 11, 7, 12, 0, 0)
+  const lockedUntil = new Date(now + 90_000)
+
+  assert.equal(isLockedOut(lockedUntil, now), true)
+  assert.equal(isLockedOut(lockedUntil, now + 90_001), false)
+  assert.equal(isLockedOut(undefined, now), false)
+  assert.equal(retryAfterSeconds(lockedUntil, now), 90)
+})
 
 const KEY = 'test-session-secret-value'
 const USER_ID = '65a1b2c3d4e5f60718293a4b'
