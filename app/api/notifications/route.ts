@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { start } from 'workflow/api'
 import { z } from 'zod'
 import { normalizeUgr } from '@/lib/attendance-api'
+import { requireLecturer } from '@/lib/lecturer-auth'
 import { connectDb, Course, InAppNotification, Notification, SmsDelivery, Student, StudentPushSubscription } from '@/lib/models'
 import { pushConfigured, pushConfigurationMessage } from '@/lib/onesignal'
 import { normalizeEthiopianPhone, smsConfigured, smsConfigurationMessage, smsTestMode } from '@/lib/sms'
@@ -13,7 +14,6 @@ const PUSH_ACCEPTED_STATUSES = ['QUEUED', 'SENT', 'DELIVERED']
 const cleanText = (value: string) => value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim()
 const boundedText = (maximum: number, required = false) => z.string().max(maximum).transform(cleanText).pipe(required ? z.string().min(1).max(maximum) : z.string().max(maximum))
 const requestSchema = z.object({
-  lecturerId: z.string().regex(/^[a-f\d]{24}$/i),
   title: boundedText(160, true),
   message: boundedText(1000, true),
   courseId: z.string().regex(/^[a-f\d]{24}$/i),
@@ -66,11 +66,20 @@ export async function GET(request: Request) {
   try {
     const params = new URL(request.url).searchParams
     const studentId = params.get('studentId')
+    if (studentId) {
+      await connectDb()
+      const notifications = await InAppNotification.find({ studentId }).sort({ createdAt: -1 }).limit(100).lean()
+      return NextResponse.json({ notifications })
+    }
+
+    const auth = await requireLecturer(request)
+    if (!auth.ok) return auth.response
+    const lecturerId = auth.lecturer._id
     await connectDb()
     const campaignId = params.get('campaignId')
     const courseId = params.get('courseId')
     if (campaignId) {
-      const campaign = await Notification.findById(campaignId).populate('courseId', 'code name').populate('lecturerId', 'fullName').lean()
+      const campaign = await Notification.findOne({ _id: campaignId, lecturerId }).populate('courseId', 'code name').populate('lecturerId', 'fullName').lean()
       if (!campaign) return NextResponse.json({ error: 'Campaign not found.' }, { status: 404 })
       const deliveries = await SmsDelivery.find({ campaignId }).sort({ createdAt: 1 }).lean()
       const safeCampaign = { ...campaign, recipients: (campaign.recipients ?? []).map(safeCampaignRecipient) }
@@ -92,13 +101,9 @@ export async function GET(request: Request) {
         deliveries: deliveries.map((delivery: any) => ({ ...delivery, recipientPhone: maskPhone(delivery.recipientPhone) })),
       })
     }
-    if (studentId) {
-      const notifications = await InAppNotification.find({ studentId }).sort({ createdAt: -1 }).limit(100).lean()
-      return NextResponse.json({ notifications })
-    }
     if (courseId) {
       if (!/^[a-f\d]{24}$/i.test(courseId)) return NextResponse.json({ error: 'A valid courseId is required.' }, { status: 400 })
-      const course = await Course.findById(courseId).populate('lecturerId', 'fullName').lean()
+      const course = await Course.findOne({ _id: courseId, lecturerId }).populate('lecturerId', 'fullName').lean()
       if (!course) return NextResponse.json({ error: 'Course not found.' }, { status: 404 })
       const students = await loadCourseStudents(course)
       const pushLinks = await StudentPushSubscription.find({ studentId: { $in: students.map((student: any) => student._id) }, active: true }).select('studentId').lean()
@@ -116,8 +121,8 @@ export async function GET(request: Request) {
     }
 
     const [notifications, courses] = await Promise.all([
-      Notification.find().sort({ createdAt: -1 }).limit(100).populate('courseId', 'code name').populate('lecturerId', 'fullName').lean(),
-      Course.find({ code: { $not: /^(CS)?301$/i }, name: { $not: /^data structures?$/i } }).select('_id code name lecturerId').populate('lecturerId', 'fullName').sort({ name: 1 }).lean(),
+      Notification.find({ lecturerId }).sort({ createdAt: -1 }).limit(100).populate('courseId', 'code name').populate('lecturerId', 'fullName').lean(),
+      Course.find({ lecturerId, code: { $not: /^(CS)?301$/i }, name: { $not: /^data structures?$/i } }).select('_id code name lecturerId').populate('lecturerId', 'fullName').sort({ name: 1 }).lean(),
     ])
     const safeHistory = notifications.map((campaign: any) => ({
       ...campaign,
@@ -188,7 +193,12 @@ async function initialCampaignResponse(campaignId: string, statusCode = 202) {
 export async function POST(request: Request) {
   let campaignId = ''
   let requestId = ''
+  let lecturerId = ''
   try {
+    const auth = await requireLecturer(request)
+    if (!auth.ok) return auth.response
+    lecturerId = String(auth.lecturer._id)
+
     const input = requestSchema.parse(await request.json())
     requestId = input.requestId
     const wantsSms = input.channel === 'SMS' || input.channel === 'BOTH'
@@ -197,7 +207,7 @@ export async function POST(request: Request) {
     if (wantsPush && !pushConfigured()) return NextResponse.json({ error: pushConfigurationMessage }, { status: 503 })
 
     await connectDb()
-    const duplicate = await Notification.findOne({ idempotencyKey: input.requestId }).select('_id').lean()
+    const duplicate = await Notification.findOne({ idempotencyKey: input.requestId, lecturerId }).select('_id').lean()
     if (duplicate) return initialCampaignResponse(String(duplicate._id), 200)
 
     const operatorIp = request.headers.get('x-real-ip') || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown-operator'
@@ -211,7 +221,7 @@ export async function POST(request: Request) {
     const course = await Course.findById(input.courseId).populate('lecturerId', 'fullName').lean()
     if (!course) return NextResponse.json({ error: 'Course not found.' }, { status: 404 })
     const courseLecturerId = String((course.lecturerId as any)?._id ?? course.lecturerId)
-    if (courseLecturerId !== input.lecturerId) {
+    if (courseLecturerId !== lecturerId) {
       return NextResponse.json({ error: 'Only the lecturer assigned to this course can send its announcements.' }, { status: 403 })
     }
 
@@ -308,7 +318,7 @@ export async function POST(request: Request) {
   } catch (error) {
     if ((error as any)?.code === 11000 && !campaignId) {
       try {
-        const duplicate = requestId ? await Notification.findOne({ idempotencyKey: requestId }).select('_id').lean() : null
+        const duplicate = requestId && lecturerId ? await Notification.findOne({ idempotencyKey: requestId, lecturerId }).select('_id').lean() : null
         if (duplicate) return initialCampaignResponse(String(duplicate._id), 200)
       } catch { /* Return the original validation or persistence error. */ }
     }

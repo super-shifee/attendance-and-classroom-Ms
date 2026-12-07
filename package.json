@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start",
     "test:sms": "node --experimental-strip-types --test scripts/sms-hub.test.mjs",
+    "test:auth": "node --experimental-strip-types --test scripts/lecturer-auth.test.mjs",
     "seed:attendance": "node --env-file-if-exists=/vercel/share/.env.project scripts/seed-attendance.mjs"
   },
   "dependencies": {

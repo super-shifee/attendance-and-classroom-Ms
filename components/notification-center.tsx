@@ -3,6 +3,39 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import useSWR from 'swr'
 import { Bell, ChevronDown, LoaderCircle, Search, Smartphone } from 'lucide-react'
+import LecturerLoginForm from '@/components/lecturer-login-form'
+
+type LecturerSession = { lecturer: { _id: string; fullName: string; staffId: string; campus: string } }
+const LECTURER_SESSION_KEY = '/api/auth/lecturer/session'
+
+async function lecturerSessionFetcher(url: string): Promise<LecturerSession | null> {
+  const response = await fetch(url, { cache: 'no-store' })
+  if (response.status === 401) return null
+  const data = await response.json()
+  if (!response.ok) throw new Error(data.error || 'Could not check lecturer sign-in.')
+  return data
+}
+
+export default function NotificationCenter() {
+  const { data: session, error: sessionError, isLoading, mutate: refreshSession } = useSWR<LecturerSession | null>(LECTURER_SESSION_KEY, lecturerSessionFetcher)
+
+  async function signOut() {
+    await fetch('/api/auth/lecturer/logout', { method: 'POST' })
+    await refreshSession(null, { revalidate: false })
+  }
+
+  if (isLoading) return <p role="status" className="text-sm text-[#858698]">Checking lecturer sign-in…</p>
+  if (sessionError) return <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{sessionError.message}</p>
+  if (!session) return <LecturerLoginForm onSignedIn={() => void refreshSession()} />
+
+  return <div className="space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[#858698]">
+      <span>Signed in as <b className="font-semibold text-[#45495c]">{session.lecturer.fullName}</b> · {session.lecturer.staffId}</span>
+      <button type="button" onClick={signOut} className="font-bold text-[#5046e5]">Sign out</button>
+    </div>
+    <NotificationBroadcast />
+  </div>
+}
 
 type DeliveryChannel = 'SMS' | 'PUSH' | 'BOTH'
 type Student = { _id: string; fullName: string; ugr: string; department?: string; pushEnabled: boolean }
@@ -64,7 +97,7 @@ function campaignSummary(campaign: Campaign) {
   return `${sms} · Campaign ${campaign.status.toLowerCase()}`
 }
 
-export default function NotificationCenter() {
+function NotificationBroadcast() {
   const [title, setTitle] = useState('')
   const [message, setMessage] = useState('')
   const [className, setClassName] = useState('')
@@ -143,7 +176,6 @@ export default function NotificationCenter() {
 
   async function submit() {
     if (!courseId) return setResult({ tone: 'error', text: 'Select a course first.' })
-    if (!selectedCourse?.lecturerId) return setResult({ tone: 'error', text: 'The course lecturer could not be determined. Refresh and try again.' })
     if (!selectedIds.length) return setResult({ tone: 'error', text: 'Select at least one student registered in this course.' })
     if (selectedIds.length > MAX_RECIPIENTS) return setResult({ tone: 'error', text: `Select no more than ${MAX_RECIPIENTS} students per campaign.` })
     if (!title.trim()) return setResult({ tone: 'error', text: 'Enter an announcement title.' })
@@ -154,7 +186,7 @@ export default function NotificationCenter() {
     const channelName = channel === 'BOTH' ? 'SMS and push' : channel === 'SMS' ? 'SMS' : 'push notifications'
     const confirmation = `Send ${channelName} to ${selectedIds.length} students in ${selectedCourse?.code || 'this course'}?${smsTestMode && needsSms ? ' SMS test mode is enabled; no SMS will be sent or charged.' : ''}`
     if (!window.confirm(confirmation)) return
-    const payload = { lecturerId: selectedCourse.lecturerId, courseId, title, message, channel, studentIds: selectedIds, className, roomNumber, classStartTime }
+    const payload = { courseId, title, message, channel, studentIds: selectedIds, className, roomNumber, classStartTime }
     const fingerprint = JSON.stringify(payload)
     const requestId = requestKeyRef.current?.fingerprint === fingerprint ? requestKeyRef.current.id : crypto.randomUUID()
     requestKeyRef.current = { fingerprint, id: requestId }
