@@ -1,12 +1,13 @@
 import { sleep } from 'workflow'
-import { connectDb, Notification, SmsDelivery } from '@/lib/models'
+import { connectDb, Notification, SmsDelivery, StudentPushSubscription } from '@/lib/models'
 import { refreshCampaignStatus } from '@/lib/notification-status'
+import { fetchOneSignalDelivery, sendOneSignalToStudent, type PushResult } from '@/lib/onesignal'
 import { getSmsHubMessage, sendSms, type SmsResult } from '@/lib/sms'
-import { sendOneSignal, type PushResult } from '@/lib/onesignal'
 
 type SmsAttempt = { ok: boolean; providerId?: string; providerStatus?: string; network?: string; creditsUsed?: number; requestId?: string; error?: string; retryable?: boolean; retryAfterSeconds?: number; testMode?: boolean }
 type SmsJob = { id: string; phone: string; text: string }
-type PushJob = { studentId: string; subscriptionId: string; title: string; message: string }
+type PushJob = { studentId: string; externalId: string; title: string; message: string }
+type PushDeliveryJob = { studentId: string; providerId: string }
 
 async function loadCampaignStep(campaignId: string) {
   'use step'
@@ -86,33 +87,81 @@ async function loadPushJobsStep(campaignId: string): Promise<PushJob[]> {
   const campaign = await Notification.findById(campaignId).select('title message channel recipients').lean()
   if (!campaign || !['PUSH', 'BOTH'].includes(campaign.channel)) return []
   return (campaign.recipients ?? [])
-    .filter((recipient: any) => recipient.subscriptionId && recipient.pushStatus === 'PENDING')
+    .filter((recipient: any) => recipient.externalId && recipient.pushStatus === 'PENDING')
     .map((recipient: any) => ({
       studentId: String(recipient.studentId),
-      subscriptionId: String(recipient.subscriptionId),
+      externalId: String(recipient.externalId),
       title: campaign.title,
       message: campaign.message,
     }))
 }
 
-async function sendPushAttemptStep(subscriptionId: string, title: string, message: string): Promise<PushResult> {
+async function sendPushAttemptStep(externalId: string, title: string, message: string): Promise<PushResult> {
   'use step'
-  return sendOneSignal(subscriptionId, title, message)
+  return sendOneSignalToStudent(externalId, title, message)
 }
 
-async function persistPushAttemptStep(campaignId: string, studentId: string, result: PushResult, attempts: number) {
+async function persistPushAttemptStep(campaignId: string, studentId: string, result: PushResult, attempt: number) {
   'use step'
   await connectDb()
-  const shouldRetry = !result.ok && result.retryable === true && attempts < 3
-  const status = result.ok ? 'QUEUED' : shouldRetry ? 'PENDING' : 'FAILED'
+  const shouldRetry = result.status === 'FAILED' && result.retryable === true && attempt < 3
+  const pushStatus = result.status === 'ACCEPTED' ? 'QUEUED' : result.status === 'NO_SUBSCRIPTION' ? 'NO_SUBSCRIPTION' : shouldRetry ? 'PENDING' : 'FAILED'
   await Notification.updateOne({ _id: campaignId, 'recipients.studentId': studentId }, {
     $set: {
-      'recipients.$.pushStatus': status,
+      'recipients.$.pushStatus': pushStatus,
       'recipients.$.pushProviderId': result.providerId,
-      'recipients.$.pushError': result.error,
+      'recipients.$.pushError': result.error ?? '',
     },
   })
+  if (result.status === 'NO_SUBSCRIPTION') {
+    await StudentPushSubscription.updateOne({ studentId }, { $set: { active: false } })
+  }
   return shouldRetry
+}
+
+async function loadPushDeliveryJobsStep(campaignId: string): Promise<PushDeliveryJob[]> {
+  'use step'
+  await connectDb()
+  const campaign = await Notification.findById(campaignId).select('recipients').lean()
+  return (campaign?.recipients ?? [])
+    .filter((recipient: any) => recipient.pushStatus === 'QUEUED' && recipient.pushProviderId)
+    .map((recipient: any) => ({ studentId: String(recipient.studentId), providerId: String(recipient.pushProviderId) }))
+}
+
+async function pollPushDeliveryStep(campaignId: string, studentId: string, providerId: string): Promise<boolean> {
+  'use step'
+  await connectDb()
+  const lookup = await fetchOneSignalDelivery(providerId)
+  if (!lookup.ok) return false
+  const { successful, failed, errored, received, remaining } = lookup.report
+  if (remaining !== 0) return false
+
+  let pushStatus: 'DELIVERED' | 'SENT' | 'FAILED'
+  let pushError = ''
+  if (received > 0) {
+    pushStatus = 'DELIVERED'
+  } else if (successful > 0) {
+    pushStatus = 'SENT'
+  } else {
+    pushStatus = 'FAILED'
+    pushError = failed > 0 || errored > 0
+      ? 'OneSignal could not deliver to this browser; its push subscription is no longer valid.'
+      : 'OneSignal reported no active browser subscription at delivery time.'
+  }
+  if (failed > 0) {
+    await StudentPushSubscription.updateOne({ studentId }, { $set: { active: false } })
+  }
+  await Notification.updateOne({ _id: campaignId, 'recipients.studentId': studentId }, {
+    $set: { 'recipients.$.pushStatus': pushStatus, 'recipients.$.pushError': pushError },
+  })
+  return true
+}
+
+async function loadQueuedStatusJobsStep(campaignId: string) {
+  'use step'
+  await connectDb()
+  const queued = await SmsDelivery.find({ campaignId, status: 'QUEUED', providerMessageId: { $exists: true } }).select('_id providerMessageId').lean()
+  return queued.map((delivery: any) => ({ id: String(delivery._id), providerId: String(delivery.providerMessageId) }))
 }
 
 async function pollSmsStatusStep(deliveryId: string, providerId: string) {
@@ -132,13 +181,6 @@ async function pollSmsStatusStep(deliveryId: string, providerId: string) {
     $set: { status, ...(status === 'DELIVERED' ? { deliveredAt: new Date() } : {}), ...(providerStatus.error ? { errorMessage: providerStatus.error } : {}) },
   })
   await Notification.updateOne({ _id: current.campaignId, 'recipients.studentId': current.studentId }, { $set: { 'recipients.$.smsStatus': status } })
-}
-
-async function loadQueuedStatusJobsStep(campaignId: string) {
-  'use step'
-  await connectDb()
-  const queued = await SmsDelivery.find({ campaignId, status: 'QUEUED', providerMessageId: { $exists: true } }).select('_id providerMessageId').lean()
-  return queued.map((delivery: any) => ({ id: String(delivery._id), providerId: String(delivery.providerMessageId) }))
 }
 
 async function refreshCampaignStep(campaignId: string) {
@@ -175,12 +217,23 @@ export async function deliverBroadcastWorkflow(campaignId: string) {
     await Promise.all(pushJobs.slice(index, index + 10).map(async (job) => {
       let complete = false
       for (let attempt = 1; attempt <= 3 && !complete; attempt += 1) {
-        const result = await sendPushAttemptStep(job.subscriptionId, job.title, job.message)
+        const result = await sendPushAttemptStep(job.externalId, job.title, job.message)
         const shouldRetry = await persistPushAttemptStep(campaignId, job.studentId, result, attempt)
         if (shouldRetry) await sleep(`${2 ** attempt}s`)
         else complete = true
       }
     }))
+  }
+
+  let pendingDeliveries = await loadPushDeliveryJobsStep(campaignId)
+  for (let round = 0; round < 3 && pendingDeliveries.length > 0; round += 1) {
+    await sleep('20s')
+    const settled: boolean[] = []
+    for (let index = 0; index < pendingDeliveries.length; index += 20) {
+      const batch = pendingDeliveries.slice(index, index + 20)
+      settled.push(...await Promise.all(batch.map((job) => pollPushDeliveryStep(campaignId, job.studentId, job.providerId))))
+    }
+    pendingDeliveries = pendingDeliveries.filter((_, index) => !settled[index])
   }
 
   const statusJobs = await loadQueuedStatusJobsStep(campaignId)

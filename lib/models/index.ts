@@ -31,6 +31,8 @@ const notificationSchema = new Schema({
   smsTestMessages: { type: Number, default: 0 },
   pushSuccessfulMessages: { type: Number, default: 0 },
   pushQueuedMessages: { type: Number, default: 0 },
+  pushSentMessages: { type: Number, default: 0 },
+  pushDeliveredMessages: { type: Number, default: 0 },
   pushFailedMessages: { type: Number, default: 0 },
   pushSkippedMessages: { type: Number, default: 0 },
   status: { type: String, enum: ['PENDING', 'QUEUED', 'SENDING', 'SENT', 'DELIVERED', 'TEST_PASSED', 'SUBMITTED', 'PARTIAL', 'FAILED'], required: true },
@@ -42,12 +44,12 @@ const notificationSchema = new Schema({
     fullName: String,
     ugr: String,
     phone: String,
-    subscriptionId: String,
+    externalId: String,
     deliveryStatus: { type: String, enum: ['ACCEPTED', 'PENDING', 'QUEUED', 'SENT', 'DELIVERED', 'FAILED', 'SKIPPED', 'NO_SUBSCRIPTION', 'TEST_PASSED'] },
     smsStatus: { type: String, enum: ['PENDING', 'SENDING', 'QUEUED', 'SENT', 'DELIVERED', 'FAILED', 'SKIPPED', 'TEST_PASSED'] },
     smsProviderMessageId: String,
     smsError: String,
-    pushStatus: { type: String, enum: ['PENDING', 'QUEUED', 'SENT', 'FAILED', 'NO_SUBSCRIPTION'] },
+    pushStatus: { type: String, enum: ['PENDING', 'QUEUED', 'SENT', 'DELIVERED', 'FAILED', 'NO_SUBSCRIPTION'] },
     pushProviderId: String,
     pushError: String,
     ok: Boolean,
@@ -56,7 +58,7 @@ const notificationSchema = new Schema({
   }],
 }, base)
 notificationSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true, name: 'notification_idempotency_unique' })
-const studentPushSubscriptionSchema = new Schema({ studentId: { type: Schema.Types.ObjectId, ref: 'Student', required: true }, subscriptionId: { type: String, required: true, unique: true }, linkedAt: { type: Date, default: Date.now } }, base)
+const studentPushSubscriptionSchema = new Schema({ studentId: { type: Schema.Types.ObjectId, ref: 'Student', required: true }, externalId: { type: String, required: true }, subscriptionId: { type: String, required: true, unique: true }, active: { type: Boolean, default: true }, linkedAt: { type: Date, default: Date.now } }, base)
 studentPushSubscriptionSchema.index({ studentId: 1 }, { unique: true, name: 'push_subscription_student_unique' })
 const smsDeliverySchema = new Schema({
   campaignId: { type: Schema.Types.ObjectId, ref: 'Notification', required: true, index: true },

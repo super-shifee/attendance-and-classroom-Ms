@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { normalizeEthiopianPhone, sendSms } from '../lib/sms.ts'
-import { sendOneSignal } from '../lib/onesignal.ts'
+import { createVerify, generateKeyPairSync } from 'node:crypto'
+import { createOneSignalIdentityToken, sendOneSignalToStudent } from '../lib/onesignal.ts'
 
 const originalFetch = globalThis.fetch
 const originalApiKey = process.env.SMSHUB_API_KEY
@@ -125,30 +126,74 @@ test('does not call the provider when its key is missing', async () => {
   assert.match(result.error, /SMSHUB_API_KEY/)
 })
 
-test('keeps OneSignal credentials on the server and records a provider failure', async () => {
+test('targets verified students by external ID and keeps the REST key server-side', async () => {
   process.env.ONESIGNAL_REST_API_KEY = 'onesignal_test_mock'
   process.env.ONESIGNAL_APP_ID = 'app_test_mock'
-  let authorization = ''
-  globalThis.fetch = async (_url, init) => {
-    authorization = init.headers.Authorization
-    return new Response(JSON.stringify({ errors: ['subscription is invalid'] }), { status: 400 })
+  let request
+  globalThis.fetch = async (url, init) => {
+    request = { url, init, body: JSON.parse(init.body) }
+    return new Response(JSON.stringify({ id: 'notification-123', recipients: 1 }), { status: 200 })
   }
 
-  const result = await sendOneSignal('subscription-id', 'Class', 'Starting now')
+  const result = await sendOneSignalToStudent('UGR1234', 'Class', 'Starting now')
 
-  assert.equal(authorization, 'Key onesignal_test_mock')
-  assert.equal(result.ok, false)
-  assert.match(result.error, /subscription is invalid/)
+  assert.equal(request.url, 'https://api.onesignal.com/notifications')
+  assert.equal(request.init.headers.Authorization, 'Key onesignal_test_mock')
+  assert.deepEqual(request.body.include_aliases, { external_id: ['UGR1234'] })
+  assert.equal(request.body.target_channel, 'push')
+  assert.equal('include_subscription_ids' in request.body, false)
+  assert.deepEqual(result, { status: 'ACCEPTED', providerId: 'notification-123' })
+})
+
+test('reports students without an active OneSignal subscription as skipped, not sent', async () => {
+  process.env.ONESIGNAL_REST_API_KEY = 'onesignal_test_mock'
+  process.env.ONESIGNAL_APP_ID = 'app_test_mock'
+  globalThis.fetch = async () => new Response(JSON.stringify({ id: 'notification-empty', recipients: 0 }), { status: 200 })
+  const emptyAudience = await sendOneSignalToStudent('UGR1234', 'Class', 'Starting now')
+
+  globalThis.fetch = async () => new Response(JSON.stringify({ errors: { invalid_aliases: { external_id: ['UGR9999'] } } }), { status: 400 })
+  const unknownStudent = await sendOneSignalToStudent('UGR9999', 'Class', 'Starting now')
+
+  assert.equal(emptyAudience.status, 'NO_SUBSCRIPTION')
+  assert.equal(unknownStudent.status, 'NO_SUBSCRIPTION')
+})
+
+test('records a provider rejection as a non-retryable failure', async () => {
+  process.env.ONESIGNAL_REST_API_KEY = 'onesignal_test_mock'
+  process.env.ONESIGNAL_APP_ID = 'app_test_mock'
+  globalThis.fetch = async () => new Response(JSON.stringify({ errors: ['Invalid app_id'] }), { status: 400 })
+
+  const result = await sendOneSignalToStudent('UGR1234', 'Class', 'Starting now')
+
+  assert.equal(result.status, 'FAILED')
+  assert.match(result.error, /Invalid app_id/)
   assert.equal(result.retryable, false)
 })
 
-test('marks temporary OneSignal failures retryable without a real request', async () => {
+test('marks temporary OneSignal failures retryable', async () => {
   process.env.ONESIGNAL_REST_API_KEY = 'onesignal_test_mock'
   process.env.ONESIGNAL_APP_ID = 'app_test_mock'
   globalThis.fetch = async () => new Response(JSON.stringify({ message: 'temporary failure' }), { status: 503 })
 
-  const result = await sendOneSignal('subscription-id', 'Class', 'Starting now')
+  const result = await sendOneSignalToStudent('UGR1234', 'Class', 'Starting now')
 
-  assert.equal(result.ok, false)
+  assert.equal(result.status, 'FAILED')
   assert.equal(result.retryable, true)
+})
+
+test('signs an ES256 identity token bound to the verified UGR', async () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  process.env.ONESIGNAL_APP_ID = 'app_test_mock'
+  process.env.ONESIGNAL_IDENTITY_VERIFICATION_KEY = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString().replace(/\n/g, '\\n')
+
+  const token = createOneSignalIdentityToken('UGR1234')
+  const [header, payload, signature] = token.split('.')
+  const verifier = createVerify('SHA256').update(`${header}.${payload}`)
+
+  assert.equal(JSON.parse(Buffer.from(header, 'base64url').toString()).alg, 'ES256')
+  assert.equal(JSON.parse(Buffer.from(payload, 'base64url').toString()).identity.external_id, 'UGR1234')
+  assert.equal(JSON.parse(Buffer.from(payload, 'base64url').toString()).iss, 'app_test_mock')
+  assert.equal(verifier.verify({ key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url')), true)
+  delete process.env.ONESIGNAL_IDENTITY_VERIFICATION_KEY
+  assert.equal(createOneSignalIdentityToken('UGR1234'), null)
 })
