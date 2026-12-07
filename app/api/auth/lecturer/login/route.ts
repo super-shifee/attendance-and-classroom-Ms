@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { requireDb } from '@/lib/attendance-api'
 import { authenticateLecturer } from '@/lib/lecturer-auth'
 import { LECTURER_SESSION_COOKIE, SESSION_TTL_SECONDS, signLecturerSession } from '@/lib/lecturer-session'
+import { consumeSignInAttempt } from '@/lib/sign-in-rate-limit'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -15,6 +16,14 @@ const loginSchema = z.object({
 export async function POST(request: Request) {
   const unavailable = await requireDb()
   if (unavailable) return unavailable
+
+  const networkAttempt = await consumeSignInAttempt(request)
+  if (!networkAttempt.allowed) {
+    return NextResponse.json(
+      { error: 'Too many sign-in attempts from this network. Try again later.' },
+      { status: 429, headers: { 'Retry-After': String(networkAttempt.retryAfterSeconds) } },
+    )
+  }
 
   let body: unknown
   try {

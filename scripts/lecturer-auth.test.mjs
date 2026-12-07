@@ -2,7 +2,20 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { hashPassword, verifyPassword } from '../lib/password.ts'
 import { readCookie, readLecturerSession, signLecturerSession, SESSION_TTL_SECONDS } from '../lib/lecturer-session.ts'
-import { LOCKOUT_MS, MAX_FAILED_LOGIN_ATTEMPTS, isLockedOut, lockoutAfterFailure, retryAfterSeconds } from '../lib/login-throttle.ts'
+import { LOCKOUT_MS, MAX_FAILED_LOGIN_ATTEMPTS, SIGN_IN_IP_LIMIT, SIGN_IN_IP_WINDOW_MS, isLockedOut, isWithinSignInLimit, lockoutAfterFailure, retryAfterSeconds, signInWindow } from '../lib/login-throttle.ts'
+
+test('network sign-in windows group attempts until the window ends', () => {
+  const start = Date.UTC(2026, 11, 7, 12, 0, 0)
+
+  assert.equal(signInWindow(start).startMs, signInWindow(start + SIGN_IN_IP_WINDOW_MS - 1).startMs)
+  assert.notEqual(signInWindow(start).startMs, signInWindow(start + SIGN_IN_IP_WINDOW_MS).startMs)
+  assert.equal(signInWindow(start).endsAt.getTime(), signInWindow(start + 1).endsAt.getTime())
+})
+
+test('network sign-in limit allows attempts up to the cap and blocks beyond it', () => {
+  assert.equal(isWithinSignInLimit(SIGN_IN_IP_LIMIT), true)
+  assert.equal(isWithinSignInLimit(SIGN_IN_IP_LIMIT + 1), false)
+})
 
 test('locks an account only once failures reach the limit', () => {
   const now = Date.UTC(2026, 11, 7, 12, 0, 0)

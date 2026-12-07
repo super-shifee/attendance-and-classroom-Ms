@@ -97,7 +97,10 @@ export const AttendanceRecord = (mongoose.models.AttendanceRecord || mongoose.mo
 export const Notification = (mongoose.models.Notification || mongoose.model('Notification', notificationSchema)) as Model<any>
 export const SmsDelivery = (mongoose.models.SmsDelivery || mongoose.model('SmsDelivery', smsDeliverySchema)) as Model<any>
 export const InAppNotification = (mongoose.models.InAppNotification || mongoose.model('InAppNotification', inAppNotificationSchema)) as Model<any>
+const signInRateLimitSchema = new Schema({ key: { type: String, required: true, unique: true }, count: { type: Number, default: 0 }, expiresAt: { type: Date, required: true } }, base)
+signInRateLimitSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'sign_in_rate_limit_ttl' })
 export const StudentPushSubscription = (mongoose.models.StudentPushSubscription || mongoose.model('StudentPushSubscription', studentPushSubscriptionSchema)) as Model<any>
+export const SignInRateLimit = (mongoose.models.SignInRateLimit || mongoose.model('SignInRateLimit', signInRateLimitSchema)) as Model<any>
 export const models = { User, Student, Lecturer, Course, Classroom, AttendanceSession, QrToken, AttendanceRecord, Notification, SmsDelivery, InAppNotification, StudentPushSubscription }
 
 export type AttendanceStatus = 'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED'
