@@ -1,13 +1,16 @@
 import { NextResponse } from 'next/server'
 import { start } from 'workflow/api'
 import { z } from 'zod'
+import { normalizeUgr } from '@/lib/attendance-api'
+import { requireLecturer } from '@/lib/lecturer-auth'
 import { connectDb, Course, InAppNotification, Notification, SmsDelivery, Student, StudentPushSubscription } from '@/lib/models'
-import { pushConfigured } from '@/lib/onesignal'
-import { broadcastTestOnly, normalizeEthiopianPhone, smsConfigured, smsConfigurationMessage, smsTestMode } from '@/lib/sms'
+import { pushConfigured, pushConfigurationMessage } from '@/lib/onesignal'
+import { normalizeEthiopianPhone, smsConfigured, smsConfigurationMessage, smsTestMode } from '@/lib/sms'
 import { deliverBroadcastWorkflow } from '@/workflows/broadcast'
 
 const MAX_RECIPIENTS = 200
 const studentProjection = '_id fullName ugr phoneNumber phone department registeredCourseIds registeredCourses'
+const PUSH_ACCEPTED_STATUSES = ['QUEUED', 'SENT', 'DELIVERED']
 const cleanText = (value: string) => value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim()
 const boundedText = (maximum: number, required = false) => z.string().max(maximum).transform(cleanText).pipe(required ? z.string().min(1).max(maximum) : z.string().max(maximum))
 const requestSchema = z.object({
@@ -28,8 +31,7 @@ const maskPhone = (value: unknown) => {
 }
 
 function safeCampaignRecipient(recipient: any) {
-  const { subscriptionId: _subscriptionId, ...safeRecipient } = recipient
-  return { ...safeRecipient, phone: maskPhone(recipient.phone) }
+  return { ...recipient, phone: maskPhone(recipient.phone) }
 }
 
 function notificationDetails(input: z.infer<typeof requestSchema>) {
@@ -63,12 +65,15 @@ async function loadCourseStudents(course: any) {
 export async function GET(request: Request) {
   try {
     const params = new URL(request.url).searchParams
-    const studentId = params.get('studentId')
+
+    const auth = await requireLecturer(request)
+    if (!auth.ok) return auth.response
+    const lecturerId = auth.lecturer._id
     await connectDb()
     const campaignId = params.get('campaignId')
     const courseId = params.get('courseId')
     if (campaignId) {
-      const campaign = await Notification.findById(campaignId).populate('courseId', 'code name').populate('lecturerId', 'fullName').lean()
+      const campaign = await Notification.findOne({ _id: campaignId, lecturerId }).populate('courseId', 'code name').populate('lecturerId', 'fullName').lean()
       if (!campaign) return NextResponse.json({ error: 'Campaign not found.' }, { status: 404 })
       const deliveries = await SmsDelivery.find({ campaignId }).sort({ createdAt: 1 }).lean()
       const safeCampaign = { ...campaign, recipients: (campaign.recipients ?? []).map(safeCampaignRecipient) }
@@ -90,30 +95,28 @@ export async function GET(request: Request) {
         deliveries: deliveries.map((delivery: any) => ({ ...delivery, recipientPhone: maskPhone(delivery.recipientPhone) })),
       })
     }
-    if (studentId) {
-      const notifications = await InAppNotification.find({ studentId }).sort({ createdAt: -1 }).limit(100).lean()
-      return NextResponse.json({ notifications })
-    }
     if (courseId) {
       if (!/^[a-f\d]{24}$/i.test(courseId)) return NextResponse.json({ error: 'A valid courseId is required.' }, { status: 400 })
-      const course = await Course.findById(courseId).populate('lecturerId', 'fullName').lean()
+      const course = await Course.findOne({ _id: courseId, lecturerId }).populate('lecturerId', 'fullName').lean()
       if (!course) return NextResponse.json({ error: 'Course not found.' }, { status: 404 })
       const students = await loadCourseStudents(course)
-      const subscriptions = await StudentPushSubscription.find({ studentId: { $in: students.map((student: any) => student._id) } }).select('studentId subscriptionId').lean()
-      const subscriptionsByStudent = new Map(subscriptions.map((item: any) => [String(item.studentId), item.subscriptionId]))
+      const pushLinks = await StudentPushSubscription.find({ studentId: { $in: students.map((student: any) => student._id) }, active: true }).select('studentId').lean()
+      const pushEnabledStudentIds = new Set(pushLinks.map((link: any) => String(link.studentId)))
       return NextResponse.json({
         course: { _id: String(course._id), code: course.code, name: course.name, lecturerName: (course.lecturerId as any)?.fullName || 'Course lecturer' },
         students: students.map((student: any) => ({
-          _id: String(student._id), fullName: student.fullName, ugr: student.ugr,
+          _id: String(student._id),
+          fullName: student.fullName,
+          ugr: student.ugr,
           department: student.department,
-          pushSubscriptionId: subscriptionsByStudent.get(String(student._id)) ?? '',
+          pushEnabled: pushEnabledStudentIds.has(String(student._id)),
         })),
       })
     }
 
     const [notifications, courses] = await Promise.all([
-      Notification.find().sort({ createdAt: -1 }).limit(100).populate('courseId', 'code name').populate('lecturerId', 'fullName').lean(),
-      Course.find({ code: { $not: /^(CS)?301$/i }, name: { $not: /^data structures?$/i } }).select('_id code name lecturerId').populate('lecturerId', 'fullName').sort({ name: 1 }).lean(),
+      Notification.find({ lecturerId }).sort({ createdAt: -1 }).limit(100).populate('courseId', 'code name').populate('lecturerId', 'fullName').lean(),
+      Course.find({ lecturerId, code: { $not: /^(CS)?301$/i }, name: { $not: /^data structures?$/i } }).select('_id code name lecturerId').populate('lecturerId', 'fullName').sort({ name: 1 }).lean(),
     ])
     const safeHistory = notifications.map((campaign: any) => ({
       ...campaign,
@@ -127,11 +130,13 @@ export async function GET(request: Request) {
       configured: smsConfigured(),
       smsConfigurationMessage,
       smsTestMode: smsTestMode(),
-      broadcastTestOnly: broadcastTestOnly(),
       pushConfigured: pushConfigured(),
-      pushConfigurationMessage: 'Set ONESIGNAL_REST_API_KEY and ONESIGNAL_APP_ID as server-only Vercel environment variables.',
+      pushConfigurationMessage,
       courses: courses.map((course: any) => ({
-        _id: String(course._id), code: course.code, name: course.name,
+        _id: String(course._id),
+        code: course.code,
+        name: course.name,
+        lecturerId: String(course.lecturerId?._id ?? course.lecturerId ?? ''),
         lecturerName: course.lecturerId?.fullName || 'Course lecturer',
       })),
     })
@@ -151,15 +156,18 @@ async function initialCampaignResponse(campaignId: string, statusCode = 202) {
   const smsQueued = deliveries.filter((delivery: any) => delivery.status === 'PENDING' || delivery.status === 'SENDING' || delivery.status === 'QUEUED').length
   const smsSkipped = deliveries.filter((delivery: any) => delivery.status === 'SKIPPED').length
   const smsTested = deliveries.filter((delivery: any) => delivery.status === 'TEST_PASSED').length
-  const pushStatuses = (campaign.recipients ?? []).map((recipient: any) => String(recipient.pushStatus || ''))
-  const pushAccepted = pushStatuses.filter((status: string) => status === 'QUEUED' || status === 'SENT').length
-  const pushFailed = pushStatuses.filter((status: string) => status === 'FAILED').length
-  const pushSkipped = pushStatuses.filter((status: string) => status === 'NO_SUBSCRIPTION').length
+  const pushStatuses: string[] = (campaign.recipients ?? []).map((recipient: any) => String(recipient.pushStatus || ''))
+  const countPush = (...statuses: string[]) => pushStatuses.filter((status) => statuses.includes(status)).length
+  const pushAccepted = countPush(...PUSH_ACCEPTED_STATUSES)
+  const pushSent = countPush('SENT', 'DELIVERED')
+  const pushDelivered = countPush('DELIVERED')
+  const pushFailed = countPush('FAILED')
+  const pushSkipped = countPush('NO_SUBSCRIPTION')
   const smsSummary = smsTested
     ? `SMS test mode: ${smsTested} passed validation; no SMS was sent or charged.`
-    : `${smsSent} sent, ${smsFailed} failed, ${smsQueued} queued${smsSkipped ? `, ${smsSkipped} skipped` : ''}`
-  const pushSummary = `Push: ${pushAccepted} accepted, ${pushFailed} failed, ${pushSkipped} without subscription`
-  const summary = campaign.channel === 'PUSH' ? pushSummary : campaign.channel === 'BOTH' ? `${smsSummary}; ${pushSummary}` : smsSummary
+    : `SMS: ${smsSent} sent, ${smsFailed} failed, ${smsQueued} queued${smsSkipped ? `, ${smsSkipped} skipped` : ''}`
+  const pushSummary = `Push: ${pushAccepted} accepted by OneSignal, ${pushSent} sent to browser push, ${pushDelivered} delivered, ${pushFailed} failed, ${pushSkipped} without subscription`
+  const summary = campaign.channel === 'PUSH' ? pushSummary : campaign.channel === 'BOTH' ? `${smsSummary} · ${pushSummary}` : smsSummary
   return NextResponse.json({
     campaign: { ...campaign, recipients: (campaign.recipients ?? []).map(safeCampaignRecipient), courseName: (campaign.courseId as any)?.name, lecturerName: (campaign.lecturerId as any)?.fullName },
     channel: campaign.channel,
@@ -179,17 +187,21 @@ async function initialCampaignResponse(campaignId: string, statusCode = 202) {
 export async function POST(request: Request) {
   let campaignId = ''
   let requestId = ''
+  let lecturerId = ''
   try {
+    const auth = await requireLecturer(request)
+    if (!auth.ok) return auth.response
+    lecturerId = String(auth.lecturer._id)
+
     const input = requestSchema.parse(await request.json())
     requestId = input.requestId
     const wantsSms = input.channel === 'SMS' || input.channel === 'BOTH'
     const wantsPush = input.channel === 'PUSH' || input.channel === 'BOTH'
-    if (smsTestMode() && input.channel === 'BOTH') return NextResponse.json({ error: 'SMS test mode validates SMS only. Disable it before sending both channels.' }, { status: 400 })
     if (wantsSms && !smsConfigured()) return NextResponse.json({ error: smsConfigurationMessage }, { status: 503 })
-    if (wantsPush && !pushConfigured()) return NextResponse.json({ error: 'Set ONESIGNAL_REST_API_KEY and ONESIGNAL_APP_ID as server-only Vercel environment variables.' }, { status: 503 })
+    if (wantsPush && !pushConfigured()) return NextResponse.json({ error: pushConfigurationMessage }, { status: 503 })
 
     await connectDb()
-    const duplicate = await Notification.findOne({ idempotencyKey: input.requestId }).select('_id').lean()
+    const duplicate = await Notification.findOne({ idempotencyKey: input.requestId, lecturerId }).select('_id').lean()
     if (duplicate) return initialCampaignResponse(String(duplicate._id), 200)
 
     const operatorIp = request.headers.get('x-real-ip') || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown-operator'
@@ -202,6 +214,11 @@ export async function POST(request: Request) {
 
     const course = await Course.findById(input.courseId).populate('lecturerId', 'fullName').lean()
     if (!course) return NextResponse.json({ error: 'Course not found.' }, { status: 404 })
+    const courseLecturerId = String((course.lecturerId as any)?._id ?? course.lecturerId)
+    if (courseLecturerId !== lecturerId) {
+      return NextResponse.json({ error: 'Only the lecturer assigned to this course can send its announcements.' }, { status: 403 })
+    }
+
     const enrolledStudents = await loadCourseStudents(course)
     const studentsById = new Map(enrolledStudents.map((student: any) => [String(student._id), student]))
     if (new Set(input.studentIds).size !== input.studentIds.length) return NextResponse.json({ error: 'The selected student list contains duplicates.' }, { status: 400 })
@@ -210,20 +227,10 @@ export async function POST(request: Request) {
     if (!students.length) return NextResponse.json({ error: 'This course has no selected students.' }, { status: 400 })
 
     const studentRecords = students as any[]
-    if (broadcastTestOnly()) {
-      if (input.channel !== 'SMS') return NextResponse.json({ error: 'Test-only broadcast mode allows SMS only; push is disabled until the guard is removed.' }, { status: 403 })
-      if (!smsTestMode()) {
-        const allowedPhone = normalizeEthiopianPhone(process.env.TEST_PHONE_NUMBER)
-        if (!allowedPhone) return NextResponse.json({ error: 'Live test mode requires a valid TEST_PHONE_NUMBER server environment variable.' }, { status: 503 })
-        if (studentRecords.length !== 1) return NextResponse.json({ error: 'Live test-only mode allows one SMS recipient.' }, { status: 403 })
-        const recipientPhone = normalizeEthiopianPhone(studentRecords[0].phoneNumber || studentRecords[0].phone)
-        if (!recipientPhone || recipientPhone !== allowedPhone) return NextResponse.json({ error: 'Live test-only mode only allows the configured test phone number.' }, { status: 403 })
-      }
-    }
-    const mappings = wantsPush
-      ? await StudentPushSubscription.find({ studentId: { $in: studentRecords.map((student) => student._id) } }).select('studentId subscriptionId').lean()
+    const pushLinks = wantsPush
+      ? await StudentPushSubscription.find({ studentId: { $in: studentRecords.map((student) => student._id) }, active: true }).select('studentId').lean()
       : []
-    const mappingByStudent = new Map(mappings.map((mapping: any) => [String(mapping.studentId), mapping.subscriptionId]))
+    const pushLinkedStudentIds = new Set(pushLinks.map((link: any) => String(link.studentId)))
     const smsText = smsMessage(input)
     const pushText = pushMessage(input)
     const seenPhones = new Set<string>()
@@ -243,18 +250,19 @@ export async function POST(request: Request) {
           smsStatus = 'PENDING'
         }
       }
-      const subscriptionId = mappingByStudent.get(String(student._id))
+      const pushLinked = wantsPush && pushLinkedStudentIds.has(String(student._id))
+      const pushStatus = wantsPush ? (pushLinked ? 'PENDING' : 'NO_SUBSCRIPTION') : undefined
       return {
         studentId: student._id,
         fullName: student.fullName,
         ugr: student.ugr,
         phone: phone || student.phoneNumber || student.phone || '',
-        subscriptionId,
+        externalId: wantsPush ? normalizeUgr(String(student.ugr)) : undefined,
         smsStatus,
         smsError,
-        pushStatus: wantsPush ? subscriptionId ? 'PENDING' : 'NO_SUBSCRIPTION' : undefined,
-        pushError: wantsPush && !subscriptionId ? 'No OneSignal subscription is linked to this student.' : undefined,
-        deliveryStatus: smsStatus || (wantsPush ? subscriptionId ? 'PENDING' : 'NO_SUBSCRIPTION' : undefined),
+        pushStatus,
+        pushError: pushStatus === 'NO_SUBSCRIPTION' ? 'This student has not enabled push notifications.' : undefined,
+        deliveryStatus: smsStatus || pushStatus,
       }
     })
 
@@ -304,7 +312,7 @@ export async function POST(request: Request) {
   } catch (error) {
     if ((error as any)?.code === 11000 && !campaignId) {
       try {
-        const duplicate = requestId ? await Notification.findOne({ idempotencyKey: requestId }).select('_id').lean() : null
+        const duplicate = requestId && lecturerId ? await Notification.findOne({ idempotencyKey: requestId, lecturerId }).select('_id').lean() : null
         if (duplicate) return initialCampaignResponse(String(duplicate._id), 200)
       } catch { /* Return the original validation or persistence error. */ }
     }

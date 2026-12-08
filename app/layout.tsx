@@ -1,7 +1,7 @@
 import { Analytics } from '@vercel/analytics/next'
 import type { Metadata, Viewport } from 'next'
 import './globals.css'
-import OneSignalPush from '@/components/onesignal-push'
+import OneSignalSdk from '@/components/onesignal-sdk'
 
 export const metadata: Metadata = {
   title: 'Attendly · Smart Attendance',
@@ -43,7 +43,7 @@ export default function RootLayout({
     <html lang="en">
       <body className="antialiased">
         {children}
-        <OneSignalPush />
+        <OneSignalSdk />
         {process.env.NODE_ENV === 'production' && <Analytics />}
       </body>
     </html>

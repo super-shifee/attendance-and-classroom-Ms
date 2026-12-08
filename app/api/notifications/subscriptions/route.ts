@@ -1,43 +1,70 @@
-import mongoose from 'mongoose'
-import { Student, StudentPushSubscription } from '@/lib/models'
-import { error, json, requireDb } from '@/lib/attendance-api'
 import { z } from 'zod'
+import { error, json, requireDb } from '@/lib/attendance-api'
+import { studentVerificationRejection } from '@/lib/attempt-rate-limit'
+import { StudentPushSubscription } from '@/lib/models'
+import { verifyStudentIdentity } from '@/lib/student-identity'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-const subscriptionIdSchema = z.string().trim().regex(/^[a-f\d]{8}-[a-f\d]{4}-[1-8][a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i, 'Enter a valid OneSignal push subscription UUID.')
+const subscriptionIdPattern = /^[a-f\d]{8}-[a-f\d]{4}-[1-8][a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i
+const identitySchema = z.object({
+  ugr: z.string().trim().min(3).max(40),
+  fullName: z.string().trim().min(2).max(120),
+})
+const linkSchema = identitySchema.extend({
+  subscriptionId: z.string().trim().regex(subscriptionIdPattern, 'Enter a valid OneSignal push subscription UUID.'),
+})
+
+async function readJson(request: Request): Promise<unknown> {
+  try {
+    return await request.json()
+  } catch {
+    return null
+  }
+}
 
 export async function PUT(request: Request) {
   const unavailable = await requireDb()
   if (unavailable) return unavailable
 
-  let body: unknown
-  try { body = await request.json() } catch { return error('Request body must be valid JSON.') }
-  const parsed = z.object({ studentId: z.string().regex(/^[a-f\d]{24}$/i), subscriptionId: subscriptionIdSchema }).safeParse(body)
-  if (!parsed.success) return error(parsed.error.issues[0]?.message ?? 'Invalid push subscription mapping.')
+  const parsed = linkSchema.safeParse(await readJson(request))
+  if (!parsed.success) return error(parsed.error.issues[0]?.message ?? 'Invalid push subscription request.')
+
+  const rejection = await studentVerificationRejection(request, parsed.data.ugr)
+  if (rejection) return rejection
+
+  const verification = await verifyStudentIdentity(parsed.data.ugr, parsed.data.fullName)
+  if (!verification.ok) return error(verification.error, verification.status)
+  const { _id: studentId, ugr } = verification.student
 
   try {
-    const student = await Student.findById(parsed.data.studentId).select('_id').lean()
-    if (!student) return error('Student was not found.', 404)
-    const mapping = await StudentPushSubscription.findOneAndUpdate(
-      { studentId: student._id },
-      { $set: { subscriptionId: parsed.data.subscriptionId, linkedAt: new Date() } },
-      { upsert: true, new: true, runValidators: true },
-    ).lean()
-    return json({ mapping: { studentId: String(mapping.studentId), subscriptionId: mapping.subscriptionId } })
-  } catch (cause: any) {
-    if (cause?.code === 11000) return error('That OneSignal subscription is already linked to another student.', 409)
-    console.error('[notifications] subscription mapping failed', cause instanceof Error ? cause.message : cause)
-    return error('The OneSignal subscription could not be linked.', 500)
+    await StudentPushSubscription.deleteMany({ subscriptionId: parsed.data.subscriptionId, studentId: { $ne: studentId } })
+    await StudentPushSubscription.findOneAndUpdate(
+      { studentId },
+      { $set: { externalId: ugr, subscriptionId: parsed.data.subscriptionId, active: true, linkedAt: new Date() } },
+      { upsert: true, runValidators: true },
+    )
+    return json({ linked: true, ugr })
+  } catch (cause) {
+    console.error('[notifications] push link failed', cause instanceof Error ? cause.message : cause)
+    return error('Push notifications could not be linked to this student.', 500)
   }
 }
 
 export async function DELETE(request: Request) {
   const unavailable = await requireDb()
   if (unavailable) return unavailable
-  const studentId = new URL(request.url).searchParams.get('studentId')
-  if (!studentId || !mongoose.Types.ObjectId.isValid(studentId)) return error('A valid studentId is required.')
-  await StudentPushSubscription.deleteOne({ studentId })
+
+  const parsed = identitySchema.safeParse(await readJson(request))
+  if (!parsed.success) return error('Enter your full name and registration number (UGR).')
+
+  const rejection = await studentVerificationRejection(request, parsed.data.ugr)
+  if (rejection) return rejection
+
+  const verification = await verifyStudentIdentity(parsed.data.ugr, parsed.data.fullName)
+  if (!verification.ok) return error(verification.error, verification.status)
+
+  await StudentPushSubscription.deleteOne({ studentId: verification.student._id })
   return json({ removed: true })
 }

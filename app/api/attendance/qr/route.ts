@@ -1,8 +1,11 @@
 import { AttendanceSession } from '@/lib/models'
 import { createQr, error, isExpired, json, sessionIdSchema, requireDb } from '@/lib/attendance-api'
+import { requireLecturer } from '@/lib/lecturer-auth'
 import { PublicUrlConfigurationError, attendanceUrl } from '@/lib/public-url'
 
 export async function POST(request: Request) {
+  const auth = await requireLecturer(request)
+  if (!auth.ok) return auth.response
   const unavailable = await requireDb(); if (unavailable) return unavailable
   try {
     attendanceUrl('validation-token', request)
@@ -13,7 +16,7 @@ export async function POST(request: Request) {
   }
   const body = await request.json(); const parsed = sessionIdSchema.safeParse(body.sessionId)
   if (!parsed.success) return error('Invalid sessionId')
-  const session = await AttendanceSession.findOne({ _id: parsed.data, status: 'OPEN' })
+  const session = await AttendanceSession.findOne({ _id: parsed.data, status: 'OPEN', lecturerId: auth.lecturer._id })
   if (!session) return error('Open session not found', 404)
   if (isExpired(session.expiresAt)) return error('Session has expired', 410)
   const token = await createQr(session)

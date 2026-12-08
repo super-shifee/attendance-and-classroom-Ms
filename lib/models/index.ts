@@ -1,7 +1,7 @@
 import mongoose, { Schema, type Model } from 'mongoose'
 
 const base = { timestamps: true }
-const userSchema = new Schema({ name: { type: String, required: true }, email: { type: String, required: true, unique: true }, role: { type: String, enum: ['STUDENT','LECTURER','ADMIN'], required: true }, passwordHash: String }, base)
+const userSchema = new Schema({ name: { type: String, required: true }, email: { type: String, required: true, unique: true }, role: { type: String, enum: ['STUDENT','LECTURER','ADMIN'], required: true }, passwordHash: String, failedLoginAttempts: { type: Number, default: 0 }, lockedUntil: Date }, base)
 const studentSchema = new Schema({ userId: { type: Schema.Types.ObjectId, ref: 'User', required: false, unique: true, sparse: true }, fullName: { type: String, required: true }, ugr: { type: String, required: true, unique: true, uppercase: true }, department: { type: String, default: 'Computer Science' }, campus: { type: String, required: true, default: 'AU Woliso Campus' }, phoneNumber: { type: String, trim: true }, phone: { type: String, trim: true }, registeredCourses: { type: [String], default: [] }, registeredCourseIds: [{ type: Schema.Types.ObjectId, ref: 'Course' }], azureFacePersonId: { type: String, select: false }, faceEnrolledAt: Date }, base)
 const lecturerSchema = new Schema({ userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true }, fullName: { type: String, required: true }, staffId: { type: String, required: true, unique: true }, campus: { type: String, required: true } }, base)
 const courseSchema = new Schema({ code: { type: String, required: true, uppercase: true, unique: true }, name: { type: String, required: true }, lecturerId: { type: Schema.Types.ObjectId, ref: 'Lecturer', required: true }, studentIds: [{ type: Schema.Types.ObjectId, ref: 'Student' }] }, base)
@@ -31,6 +31,8 @@ const notificationSchema = new Schema({
   smsTestMessages: { type: Number, default: 0 },
   pushSuccessfulMessages: { type: Number, default: 0 },
   pushQueuedMessages: { type: Number, default: 0 },
+  pushSentMessages: { type: Number, default: 0 },
+  pushDeliveredMessages: { type: Number, default: 0 },
   pushFailedMessages: { type: Number, default: 0 },
   pushSkippedMessages: { type: Number, default: 0 },
   status: { type: String, enum: ['PENDING', 'QUEUED', 'SENDING', 'SENT', 'DELIVERED', 'TEST_PASSED', 'SUBMITTED', 'PARTIAL', 'FAILED'], required: true },
@@ -42,12 +44,12 @@ const notificationSchema = new Schema({
     fullName: String,
     ugr: String,
     phone: String,
-    subscriptionId: String,
+    externalId: String,
     deliveryStatus: { type: String, enum: ['ACCEPTED', 'PENDING', 'QUEUED', 'SENT', 'DELIVERED', 'FAILED', 'SKIPPED', 'NO_SUBSCRIPTION', 'TEST_PASSED'] },
     smsStatus: { type: String, enum: ['PENDING', 'SENDING', 'QUEUED', 'SENT', 'DELIVERED', 'FAILED', 'SKIPPED', 'TEST_PASSED'] },
     smsProviderMessageId: String,
     smsError: String,
-    pushStatus: { type: String, enum: ['PENDING', 'QUEUED', 'SENT', 'FAILED', 'NO_SUBSCRIPTION'] },
+    pushStatus: { type: String, enum: ['PENDING', 'QUEUED', 'SENT', 'DELIVERED', 'FAILED', 'NO_SUBSCRIPTION'] },
     pushProviderId: String,
     pushError: String,
     ok: Boolean,
@@ -56,7 +58,7 @@ const notificationSchema = new Schema({
   }],
 }, base)
 notificationSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true, name: 'notification_idempotency_unique' })
-const studentPushSubscriptionSchema = new Schema({ studentId: { type: Schema.Types.ObjectId, ref: 'Student', required: true }, subscriptionId: { type: String, required: true, unique: true }, linkedAt: { type: Date, default: Date.now } }, base)
+const studentPushSubscriptionSchema = new Schema({ studentId: { type: Schema.Types.ObjectId, ref: 'Student', required: true }, externalId: { type: String, required: true }, subscriptionId: { type: String, required: true, unique: true }, active: { type: Boolean, default: true }, linkedAt: { type: Date, default: Date.now } }, base)
 studentPushSubscriptionSchema.index({ studentId: 1 }, { unique: true, name: 'push_subscription_student_unique' })
 const smsDeliverySchema = new Schema({
   campaignId: { type: Schema.Types.ObjectId, ref: 'Notification', required: true, index: true },
@@ -95,7 +97,10 @@ export const AttendanceRecord = (mongoose.models.AttendanceRecord || mongoose.mo
 export const Notification = (mongoose.models.Notification || mongoose.model('Notification', notificationSchema)) as Model<any>
 export const SmsDelivery = (mongoose.models.SmsDelivery || mongoose.model('SmsDelivery', smsDeliverySchema)) as Model<any>
 export const InAppNotification = (mongoose.models.InAppNotification || mongoose.model('InAppNotification', inAppNotificationSchema)) as Model<any>
+const signInRateLimitSchema = new Schema({ key: { type: String, required: true, unique: true }, count: { type: Number, default: 0 }, expiresAt: { type: Date, required: true } }, base)
+signInRateLimitSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'sign_in_rate_limit_ttl' })
 export const StudentPushSubscription = (mongoose.models.StudentPushSubscription || mongoose.model('StudentPushSubscription', studentPushSubscriptionSchema)) as Model<any>
+export const SignInRateLimit = (mongoose.models.SignInRateLimit || mongoose.model('SignInRateLimit', signInRateLimitSchema)) as Model<any>
 export const models = { User, Student, Lecturer, Course, Classroom, AttendanceSession, QrToken, AttendanceRecord, Notification, SmsDelivery, InAppNotification, StudentPushSubscription }
 
 export type AttendanceStatus = 'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED'
