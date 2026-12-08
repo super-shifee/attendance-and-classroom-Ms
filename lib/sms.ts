@@ -16,6 +16,14 @@ const SMSHUB_BASE_URL = 'https://smshub.et'
 const apiKey = () => process.env.SMSHUB_API_KEY?.trim()
 export const smsTestMode = () => process.env.SMSHUB_TEST_MODE?.trim().toLowerCase() !== 'false'
 export const broadcastTestOnly = () => process.env.BROADCAST_TEST_ONLY?.trim().toLowerCase() !== 'false'
+export const broadcastTestPhone = () => normalizeEthiopianPhone(process.env.TEST_PHONE_NUMBER)
+
+// Live SMS is limited to TEST_PHONE_NUMBER while BROADCAST_TEST_ONLY is on; an unset or invalid test number blocks everything.
+export function liveSmsRestriction(normalizedPhone: string): string | null {
+  if (!broadcastTestOnly()) return null
+  if (broadcastTestPhone() === normalizedPhone) return null
+  return 'Blocked by BROADCAST_TEST_ONLY: live SMS is limited to TEST_PHONE_NUMBER.'
+}
 export const smsConfigurationMessage = 'Set SMSHUB_API_KEY as a server-only Vercel environment variable.'
 
 export function smsConfigured() {
@@ -41,6 +49,8 @@ export async function sendSms(to: string, text: string): Promise<SmsResult> {
   if (!text.trim()) return { ok: false, error: 'SMS text cannot be empty.' }
 
   const testMode = smsTestMode()
+  const restriction = testMode ? null : liveSmsRestriction(normalizedPhone)
+  if (restriction) return { ok: false, error: restriction, retryable: false, testMode }
   try {
     const response = await fetch(`${SMSHUB_BASE_URL}${testMode ? '/api/test' : '/api/sms'}`, {
       method: 'POST',
