@@ -23,7 +23,7 @@ export default function StudentNotifications() {
           <StudentPushEnrollment identity={identity} />
           <section aria-labelledby="announcements-title">
             <h2 id="announcements-title" className="mb-4 text-lg font-bold">Your announcements</h2>
-            <StudentAnnouncements studentId={identity.studentId} />
+            <StudentAnnouncements identity={identity} />
           </section>
         </> : <StudentIdentityForm onVerified={setIdentity} />}
       </div>

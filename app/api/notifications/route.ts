@@ -65,12 +65,6 @@ async function loadCourseStudents(course: any) {
 export async function GET(request: Request) {
   try {
     const params = new URL(request.url).searchParams
-    const studentId = params.get('studentId')
-    if (studentId) {
-      await connectDb()
-      const notifications = await InAppNotification.find({ studentId }).sort({ createdAt: -1 }).limit(100).lean()
-      return NextResponse.json({ notifications })
-    }
 
     const auth = await requireLecturer(request)
     if (!auth.ok) return auth.response

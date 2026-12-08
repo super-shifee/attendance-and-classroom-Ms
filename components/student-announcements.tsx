@@ -1,18 +1,28 @@
 'use client'
 
 import useSWR from 'swr'
+import type { VerifiedStudentIdentity } from '@/components/student-identity-form'
 
 type Notice = { _id: string; title?: string; message: string; lecturerName?: string; createdAt: string; readAt?: string }
 
-async function fetcher(url: string) {
-  const response = await fetch(url, { cache: 'no-store' })
-  const data = await response.json()
+async function fetchAnnouncements([url, identity]: [string, VerifiedStudentIdentity]) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ugr: identity.ugr, fullName: identity.fullName }),
+    cache: 'no-store',
+  })
+  const data = await response.json().catch(() => ({}))
   if (!response.ok || !data.notifications) throw new Error(data.error || 'Could not load announcements.')
   return data.notifications as Notice[]
 }
 
-export default function StudentAnnouncements({ studentId }: { studentId: string }) {
-  const { data: notifications, error, isLoading } = useSWR<Notice[]>(`/api/notifications?studentId=${encodeURIComponent(studentId)}`, fetcher)
+export default function StudentAnnouncements({ identity }: { identity: VerifiedStudentIdentity }) {
+  const { data: notifications, error, isLoading } = useSWR<Notice[]>(
+    ['/api/notifications/student/announcements', identity],
+    fetchAnnouncements,
+    { revalidateOnFocus: false },
+  )
 
   if (error) return <p role="alert" className="rounded-xl border border-[#f0c7c7] bg-[#fff3f3] p-4 text-sm text-[#a33b3b]">{error.message}</p>
   if (isLoading || !notifications) return <p role="status" className="text-sm text-[#858698]">Loading announcements…</p>
