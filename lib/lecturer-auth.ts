@@ -57,7 +57,13 @@ export async function getLecturerSession(request: Request) {
 }
 
 export async function requireLecturer(request: Request): Promise<{ ok: true; lecturer: any } | { ok: false; response: NextResponse }> {
-  const session = await getLecturerSession(request)
+  let session: Awaited<ReturnType<typeof getLecturerSession>>
+  try {
+    session = await getLecturerSession(request)
+  } catch (cause) {
+    console.error('[auth] lecturer session lookup failed', cause instanceof Error ? cause.message : cause)
+    return { ok: false, response: NextResponse.json({ error: 'Lecturer sign-in could not be checked. Try again shortly.' }, { status: 503 }) }
+  }
   if (!session) return { ok: false, response: NextResponse.json({ error: 'Sign in as a lecturer to continue.' }, { status: 401 }) }
   return { ok: true, lecturer: session.lecturer }
 }
