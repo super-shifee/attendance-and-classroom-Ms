@@ -1,3 +1,4 @@
+import LecturerAccessGate from '@/components/lecturer-access-gate'
 import LecturerDashboard from '@/components/lecturer-dashboard'
 
 export default async function LecturerRoute({ params }: { params: Promise<{ slug?: string[] }> }) {
@@ -5,7 +6,7 @@ export default async function LecturerRoute({ params }: { params: Promise<{ slug
   const section = slug[0] || 'overview'
   const detail = slug[1]
   const allowed = ['overview', 'attendance', 'courses', 'students', 'lecturers', 'classrooms', 'qr-codes', 'reports', 'announcements', 'notifications']
-  return <LecturerDashboard section={allowed.includes(section) ? section : 'not-found'} detail={detail} />
+  return <LecturerAccessGate><LecturerDashboard section={allowed.includes(section) ? section : 'not-found'} detail={detail} /></LecturerAccessGate>
 }
 
 export function generateStaticParams() {

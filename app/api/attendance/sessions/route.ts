@@ -1,17 +1,21 @@
 import { AttendanceSession, Classroom, Course, Lecturer } from '@/lib/models'
 import { createQr, createSessionSchema, error, json, requireDb } from '@/lib/attendance-api'
+import { requireLecturer } from '@/lib/lecturer-auth'
 import { PublicUrlConfigurationError, attendanceUrl } from '@/lib/public-url'
 import mongoose from 'mongoose'
 
 function validId(value: string) { return mongoose.Types.ObjectId.isValid(value) }
 
 export async function POST(request: Request) {
+  const auth = await requireLecturer(request)
+  if (!auth.ok) return auth.response
   const unavailable = await requireDb(); if (unavailable) return unavailable
   let body: unknown
   try { body = await request.json() } catch { return error('Request body must be valid JSON.') }
   const parsed = createSessionSchema.safeParse(body)
   if (!parsed.success) return error(parsed.error.issues[0]?.message ?? 'Invalid request')
   const input = parsed.data
+  if (input.lecturerId !== String(auth.lecturer._id)) return error('Attendance sessions can only be opened by the signed-in lecturer.', 403)
   if (!validId(input.courseId)) return error('Course identifier is not a valid database identifier.')
   if (!validId(input.lecturerId)) return error('Lecturer identifier is not a valid database identifier.')
   if (!validId(input.classroomId)) return error('Classroom identifier is not a valid database identifier.')
@@ -56,7 +60,9 @@ export async function POST(request: Request) {
   }
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  const auth = await requireLecturer(request)
+  if (!auth.ok) return auth.response
   const unavailable = await requireDb(); if (unavailable) return unavailable
   try {
     const [sessions, courses, lecturers, classrooms] = await Promise.all([

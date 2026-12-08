@@ -1,5 +1,6 @@
 import { AttendanceSession, Course, Classroom, Lecturer, Student, User } from '@/lib/models'
 import { error, json, requireDb } from '@/lib/attendance-api'
+import { requireLecturer } from '@/lib/lecturer-auth'
 import mongoose from 'mongoose'
 
 export const runtime = 'nodejs'
@@ -22,6 +23,8 @@ function studentFields(body: any) {
 function id(value: unknown) { return typeof value === 'string' && mongoose.Types.ObjectId.isValid(value) ? value : null }
 
 export async function GET(request: Request, context: { params: Promise<{ resource: string }> }) {
+  const auth = await requireLecturer(request)
+  if (!auth.ok) return auth.response
   const unavailable = await requireDb(); if (unavailable) return unavailable
   const { resource } = await context.params
   if (!isResource(resource)) return error('Unknown management resource.', 404)
@@ -46,6 +49,8 @@ export async function GET(request: Request, context: { params: Promise<{ resourc
 }
 
 export async function PUT(request: Request, context: { params: Promise<{ resource: string }> }) {
+  const auth = await requireLecturer(request)
+  if (!auth.ok) return auth.response
   const unavailable = await requireDb(); if (unavailable) return unavailable
   const { resource } = await context.params
   if (!isResource(resource)) return error('Unknown management resource.', 404)
@@ -92,6 +97,8 @@ export async function PUT(request: Request, context: { params: Promise<{ resourc
 }
 
 export async function DELETE(request: Request, context: { params: Promise<{ resource: string }> }) {
+  const auth = await requireLecturer(request)
+  if (!auth.ok) return auth.response
   const unavailable = await requireDb(); if (unavailable) return unavailable
   const { resource } = await context.params
   if (!isResource(resource)) return error('Unknown management resource.', 404)
@@ -109,6 +116,8 @@ export async function DELETE(request: Request, context: { params: Promise<{ reso
 }
 
 export async function POST(request: Request, context: { params: Promise<{ resource: string }> }) {
+  const auth = await requireLecturer(request)
+  if (!auth.ok) return auth.response
   const unavailable = await requireDb(); if (unavailable) return unavailable
   const { resource } = await context.params
   if (!isResource(resource)) return error('Unknown management resource.', 404)
