@@ -250,7 +250,7 @@ export async function POST(request: Request) {
     if (!students.length) return NextResponse.json({ error: 'This course has no selected students.' }, { status: 400 })
 
     const studentRecords = students as any[]
-    if (broadcastTestOnly()) {
+    if (broadcastTestOnly() && smsConfigured()) {
       if (input.channel !== 'SMS') return NextResponse.json({ error: 'Test-only broadcast mode allows SMS only; push is disabled until the guard is removed.' }, { status: 403 })
       if (!smsTestMode()) {
         const allowedPhone = normalizeEthiopianPhone(process.env.TEST_PHONE_NUMBER)
