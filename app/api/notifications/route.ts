@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server'
 import { start } from 'workflow/api'
 import { z } from 'zod'
-import { connectDb, Course, InAppNotification, Notification, SmsDelivery, Student, StudentPushSubscription } from '@/lib/models'
+import { getSql, isUniqueViolation, type Db } from '@/lib/db'
+import { mapInAppNotification, mapNotification, mapSmsDelivery } from '@/lib/rows'
 import { pushConfigured } from '@/lib/onesignal'
 import { broadcastTestOnly, normalizeEthiopianPhone, smsConfigured, smsConfigurationMessage, smsTestMode } from '@/lib/sms'
 import { deliverBroadcastWorkflow } from '@/workflows/broadcast'
 
 const MAX_RECIPIENTS = 200
-const studentProjection = '_id fullName ugr phoneNumber phone department registeredCourseIds registeredCourses'
 const cleanText = (value: string) => value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim()
 const boundedText = (maximum: number, required = false) => z.string().max(maximum).transform(cleanText).pipe(required ? z.string().min(1).max(maximum) : z.string().max(maximum))
 const requestSchema = z.object({
@@ -50,27 +50,43 @@ function pushMessage(input: z.infer<typeof requestSchema>) {
   return `${input.message}${details ? ` | ${details}` : ''}`
 }
 
-async function loadCourseStudents(course: any) {
-  return Student.find({
-    $or: [
-      { _id: { $in: course.studentIds ?? [] } },
-      { registeredCourseIds: course._id },
-      { registeredCourses: course.name },
-    ],
-  }).select(studentProjection).sort({ fullName: 1 }).lean()
+function relations(row: any) {
+  return {
+    course: row.course__id ? { id: row.course__id, code: row.course__code, name: row.course__name } : null,
+    lecturer: row.lecturer__id ? { id: row.lecturer__id, full_name: row.lecturer__full_name } : null,
+  }
+}
+
+async function loadCampaign(sql: Db, campaignId: string) {
+  const [row] = await sql`select n.*, c.id as course__id, c.code as course__code, c.name as course__name, l.id as lecturer__id, l.full_name as lecturer__full_name
+    from public.notifications n
+    left join public.courses c on c.id = n.course_id
+    left join public.lecturers l on l.id = n.lecturer_id
+    where n.id = ${campaignId} limit 1`
+  if (!row) return null
+  const recipients = await sql`select * from public.notification_recipients where campaign_id = ${campaignId} order by full_name asc nulls last, created_at asc`
+  return mapNotification(row, { recipients, ...relations(row) })
+}
+
+async function loadCourseStudents(sql: Db, courseId: string) {
+  return sql`select s.id, s.full_name, s.ugr, s.phone_number, s.phone, s.department
+    from public.course_enrollments e
+    join public.students s on s.id = e.student_id
+    where e.course_id = ${courseId}
+    order by s.full_name asc`
 }
 
 export async function GET(request: Request) {
   try {
+    const sql = getSql()
     const params = new URL(request.url).searchParams
     const studentId = params.get('studentId')
-    await connectDb()
     const campaignId = params.get('campaignId')
     const courseId = params.get('courseId')
     if (campaignId) {
-      const campaign = await Notification.findById(campaignId).populate('courseId', 'code name').populate('lecturerId', 'fullName').lean()
+      const campaign = await loadCampaign(sql, campaignId)
       if (!campaign) return NextResponse.json({ error: 'Campaign not found.' }, { status: 404 })
-      const deliveries = await SmsDelivery.find({ campaignId }).sort({ createdAt: 1 }).lean()
+      const deliveries = (await sql`select * from public.sms_deliveries where campaign_id = ${campaignId} order by created_at asc`).map(mapSmsDelivery)
       const safeCampaign = { ...campaign, recipients: (campaign.recipients ?? []).map(safeCampaignRecipient) }
       const deliveriesByStudent = new Map(deliveries.map((delivery: any) => [String(delivery.studentId), delivery]))
       const results = (campaign.recipients ?? []).map((recipient: any) => {
@@ -84,44 +100,66 @@ export async function GET(request: Request) {
         }
       })
       return NextResponse.json({
-        campaign: { ...safeCampaign, courseName: (campaign.courseId as any)?.name, lecturerName: (campaign.lecturerId as any)?.fullName },
+        campaign: { ...safeCampaign, courseName: campaign.courseId?.name, lecturerName: campaign.lecturerId?.fullName },
         summary: `${campaign.smsSentMessages ?? 0} sent, ${campaign.smsFailedMessages ?? 0} failed, ${campaign.smsQueuedMessages ?? 0} queued`,
         results,
         deliveries: deliveries.map((delivery: any) => ({ ...delivery, recipientPhone: maskPhone(delivery.recipientPhone) })),
       })
     }
     if (studentId) {
-      const notifications = await InAppNotification.find({ studentId }).sort({ createdAt: -1 }).limit(100).lean()
-      return NextResponse.json({ notifications })
+      const rows = await sql`select * from public.in_app_notifications where student_id = ${studentId} order by created_at desc limit 100`
+      return NextResponse.json({ notifications: rows.map(mapInAppNotification) })
     }
     if (courseId) {
       if (!/^[a-f\d]{24}$/i.test(courseId)) return NextResponse.json({ error: 'A valid courseId is required.' }, { status: 400 })
-      const course = await Course.findById(courseId).populate('lecturerId', 'fullName').lean()
+      const [course] = await sql`select c.id, c.code, c.name, l.full_name as lecturer__full_name
+        from public.courses c left join public.lecturers l on l.id = c.lecturer_id where c.id = ${courseId} limit 1`
       if (!course) return NextResponse.json({ error: 'Course not found.' }, { status: 404 })
-      const students = await loadCourseStudents(course)
-      const subscriptions = await StudentPushSubscription.find({ studentId: { $in: students.map((student: any) => student._id) } }).select('studentId subscriptionId').lean()
-      const subscriptionsByStudent = new Map(subscriptions.map((item: any) => [String(item.studentId), item.subscriptionId]))
+      const students = await loadCourseStudents(sql, course.id)
+      const subscriptions = students.length
+        ? await sql`select student_id, subscription_id from public.student_push_subscriptions where student_id in ${sql(students.map((student: any) => student.id))}`
+        : []
+      const subscriptionsByStudent = new Map(subscriptions.map((item: any) => [String(item.student_id), item.subscription_id]))
       return NextResponse.json({
-        course: { _id: String(course._id), code: course.code, name: course.name, lecturerName: (course.lecturerId as any)?.fullName || 'Course lecturer' },
+        course: { _id: String(course.id), code: course.code, name: course.name, lecturerName: course.lecturer__full_name || 'Course lecturer' },
         students: students.map((student: any) => ({
-          _id: String(student._id), fullName: student.fullName, ugr: student.ugr,
+          _id: String(student.id), fullName: student.full_name, ugr: student.ugr,
           department: student.department,
-          pushSubscriptionId: subscriptionsByStudent.get(String(student._id)) ?? '',
+          pushSubscriptionId: subscriptionsByStudent.get(String(student.id)) ?? '',
         })),
       })
     }
 
-    const [notifications, courses] = await Promise.all([
-      Notification.find().sort({ createdAt: -1 }).limit(100).populate('courseId', 'code name').populate('lecturerId', 'fullName').lean(),
-      Course.find({ code: { $not: /^(CS)?301$/i }, name: { $not: /^data structures?$/i } }).select('_id code name lecturerId').populate('lecturerId', 'fullName').sort({ name: 1 }).lean(),
+    const [notificationRows, courseRows] = await Promise.all([
+      sql`select n.*, c.id as course__id, c.code as course__code, c.name as course__name, l.id as lecturer__id, l.full_name as lecturer__full_name
+        from public.notifications n
+        left join public.courses c on c.id = n.course_id
+        left join public.lecturers l on l.id = n.lecturer_id
+        order by n.created_at desc limit 100`,
+      sql`select c.id, c.code, c.name, l.full_name as lecturer__full_name
+        from public.courses c left join public.lecturers l on l.id = c.lecturer_id
+        order by c.name asc`,
     ])
-    const safeHistory = notifications.map((campaign: any) => ({
-      ...campaign,
-      channel: campaign.channel ?? 'SMS',
-      courseName: campaign.courseId?.name || 'Course unavailable',
-      lecturerName: campaign.lecturerId?.fullName || 'Course lecturer',
-      recipients: (campaign.recipients ?? []).map(safeCampaignRecipient),
-    }))
+    const recipientRows = notificationRows.length
+      ? await sql`select * from public.notification_recipients where campaign_id in ${sql(notificationRows.map((row: any) => row.id))} order by full_name asc nulls last, created_at asc`
+      : []
+    const recipientsByCampaign = new Map<string, any[]>()
+    for (const recipient of recipientRows) {
+      const list = recipientsByCampaign.get(recipient.campaign_id) ?? []
+      list.push(recipient)
+      recipientsByCampaign.set(recipient.campaign_id, list)
+    }
+    const safeHistory = notificationRows.map((row: any) => {
+      const campaign = mapNotification(row, { recipients: recipientsByCampaign.get(row.id) ?? [], ...relations(row) })
+      return {
+        ...campaign,
+        channel: campaign.channel ?? 'SMS',
+        courseName: campaign.courseId?.name || 'Course unavailable',
+        lecturerName: campaign.lecturerId?.fullName || 'Course lecturer',
+        recipients: (campaign.recipients ?? []).map(safeCampaignRecipient),
+      }
+    })
+    const visibleCourses = courseRows.filter((course: any) => !/^(CS)?301$/i.test(String(course.code ?? '').trim()) && !/^data structures?$/i.test(String(course.name ?? '').trim()))
     return NextResponse.json({
       notifications: safeHistory,
       configured: smsConfigured(),
@@ -130,9 +168,9 @@ export async function GET(request: Request) {
       broadcastTestOnly: broadcastTestOnly(),
       pushConfigured: pushConfigured(),
       pushConfigurationMessage: 'Set ONESIGNAL_REST_API_KEY and ONESIGNAL_APP_ID as server-only Vercel environment variables.',
-      courses: courses.map((course: any) => ({
-        _id: String(course._id), code: course.code, name: course.name,
-        lecturerName: course.lecturerId?.fullName || 'Course lecturer',
+      courses: visibleCourses.map((course: any) => ({
+        _id: String(course.id), code: course.code, name: course.name,
+        lecturerName: course.lecturer__full_name || 'Course lecturer',
       })),
     })
   } catch (error) {
@@ -141,9 +179,10 @@ export async function GET(request: Request) {
 }
 
 async function initialCampaignResponse(campaignId: string, statusCode = 202) {
+  const sql = getSql()
   const [campaign, deliveries] = await Promise.all([
-    Notification.findById(campaignId).populate('courseId', 'code name').populate('lecturerId', 'fullName').lean(),
-    SmsDelivery.find({ campaignId }).sort({ createdAt: 1 }).lean(),
+    loadCampaign(sql, campaignId),
+    sql`select * from public.sms_deliveries where campaign_id = ${campaignId} order by created_at asc`.then((rows) => rows.map(mapSmsDelivery)),
   ])
   if (!campaign) return NextResponse.json({ error: 'Campaign was not found.' }, { status: 404 })
   const smsSent = deliveries.filter((delivery: any) => delivery.status === 'SENT' || delivery.status === 'DELIVERED').length
@@ -161,7 +200,7 @@ async function initialCampaignResponse(campaignId: string, statusCode = 202) {
   const pushSummary = `Push: ${pushAccepted} accepted, ${pushFailed} failed, ${pushSkipped} without subscription`
   const summary = campaign.channel === 'PUSH' ? pushSummary : campaign.channel === 'BOTH' ? `${smsSummary}; ${pushSummary}` : smsSummary
   return NextResponse.json({
-    campaign: { ...campaign, recipients: (campaign.recipients ?? []).map(safeCampaignRecipient), courseName: (campaign.courseId as any)?.name, lecturerName: (campaign.lecturerId as any)?.fullName },
+    campaign: { ...campaign, recipients: (campaign.recipients ?? []).map(safeCampaignRecipient), courseName: campaign.courseId?.name, lecturerName: campaign.lecturerId?.fullName },
     channel: campaign.channel,
     total: campaign.totalRecipients,
     summary,
@@ -179,6 +218,7 @@ async function initialCampaignResponse(campaignId: string, statusCode = 202) {
 export async function POST(request: Request) {
   let campaignId = ''
   let requestId = ''
+  let sql: Db | undefined
   try {
     const input = requestSchema.parse(await request.json())
     requestId = input.requestId
@@ -188,22 +228,22 @@ export async function POST(request: Request) {
     if (wantsSms && !smsConfigured()) return NextResponse.json({ error: smsConfigurationMessage }, { status: 503 })
     if (wantsPush && !pushConfigured()) return NextResponse.json({ error: 'Set ONESIGNAL_REST_API_KEY and ONESIGNAL_APP_ID as server-only Vercel environment variables.' }, { status: 503 })
 
-    await connectDb()
-    const duplicate = await Notification.findOne({ idempotencyKey: input.requestId }).select('_id').lean()
-    if (duplicate) return initialCampaignResponse(String(duplicate._id), 200)
+    sql = getSql()
+    const [duplicate] = await sql`select id from public.notifications where idempotency_key = ${input.requestId} limit 1`
+    if (duplicate) return initialCampaignResponse(String(duplicate.id), 200)
 
     const operatorIp = request.headers.get('x-real-ip') || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown-operator'
     const operatorKey = `testing-operator:${operatorIp}`
-    const hourAgo = new Date(Date.now() - 60 * 60 * 1000)
-    const lastMinute = new Date(Date.now() - 60 * 1000)
-    const recentCampaigns = await Notification.countDocuments({ initiatedBy: operatorKey, createdAt: { $gte: hourAgo } })
-    const lastCampaign = await Notification.findOne({ initiatedBy: operatorKey, createdAt: { $gte: lastMinute } }).select('_id').lean()
+    const [{ count: recentCampaigns }] = await sql`select count(*)::int as count from public.notifications where initiated_by = ${operatorKey} and created_at >= now() - interval '1 hour'`
+    const [lastCampaign] = await sql`select id from public.notifications where initiated_by = ${operatorKey} and created_at >= now() - interval '1 minute' limit 1`
     if (lastCampaign || recentCampaigns >= 3) return NextResponse.json({ error: 'Rate limit reached. Wait at least one minute between campaigns and send no more than three campaigns per hour.' }, { status: 429 })
 
-    const course = await Course.findById(input.courseId).populate('lecturerId', 'fullName').lean()
+    const [course] = await sql`select c.id, c.code, c.name, c.lecturer_id, l.full_name as lecturer__full_name
+      from public.courses c left join public.lecturers l on l.id = c.lecturer_id
+      where c.id = ${input.courseId} limit 1`
     if (!course) return NextResponse.json({ error: 'Course not found.' }, { status: 404 })
-    const enrolledStudents = await loadCourseStudents(course)
-    const studentsById = new Map(enrolledStudents.map((student: any) => [String(student._id), student]))
+    const enrolledStudents = await loadCourseStudents(sql, course.id)
+    const studentsById = new Map(enrolledStudents.map((student: any) => [String(student.id), student]))
     if (new Set(input.studentIds).size !== input.studentIds.length) return NextResponse.json({ error: 'The selected student list contains duplicates.' }, { status: 400 })
     const students = input.studentIds.map((id) => studentsById.get(id))
     if (students.some((student) => !student)) return NextResponse.json({ error: 'One or more selected students are not registered in this course.' }, { status: 403 })
@@ -216,19 +256,19 @@ export async function POST(request: Request) {
         const allowedPhone = normalizeEthiopianPhone(process.env.TEST_PHONE_NUMBER)
         if (!allowedPhone) return NextResponse.json({ error: 'Live test mode requires a valid TEST_PHONE_NUMBER server environment variable.' }, { status: 503 })
         if (studentRecords.length !== 1) return NextResponse.json({ error: 'Live test-only mode allows one SMS recipient.' }, { status: 403 })
-        const recipientPhone = normalizeEthiopianPhone(studentRecords[0].phoneNumber || studentRecords[0].phone)
+        const recipientPhone = normalizeEthiopianPhone(studentRecords[0].phone_number || studentRecords[0].phone)
         if (!recipientPhone || recipientPhone !== allowedPhone) return NextResponse.json({ error: 'Live test-only mode only allows the configured test phone number.' }, { status: 403 })
       }
     }
     const mappings = wantsPush
-      ? await StudentPushSubscription.find({ studentId: { $in: studentRecords.map((student) => student._id) } }).select('studentId subscriptionId').lean()
+      ? await sql`select student_id, subscription_id from public.student_push_subscriptions where student_id in ${sql(studentRecords.map((student) => student.id))}`
       : []
-    const mappingByStudent = new Map(mappings.map((mapping: any) => [String(mapping.studentId), mapping.subscriptionId]))
+    const mappingByStudent = new Map(mappings.map((mapping: any) => [String(mapping.student_id), mapping.subscription_id]))
     const smsText = smsMessage(input)
     const pushText = pushMessage(input)
     const seenPhones = new Set<string>()
     const recipientRows = studentRecords.map((student) => {
-      const phone = normalizeEthiopianPhone(student.phoneNumber || student.phone)
+      const phone = normalizeEthiopianPhone(student.phone_number || student.phone)
       let smsStatus: string | undefined
       let smsError: string | undefined
       if (wantsSms) {
@@ -243,74 +283,78 @@ export async function POST(request: Request) {
           smsStatus = 'PENDING'
         }
       }
-      const subscriptionId = mappingByStudent.get(String(student._id))
+      const subscriptionId = mappingByStudent.get(String(student.id))
       return {
-        studentId: student._id,
-        fullName: student.fullName,
+        studentId: student.id,
+        fullName: student.full_name,
         ugr: student.ugr,
-        phone: phone || student.phoneNumber || student.phone || '',
+        phone: phone || student.phone_number || student.phone || '',
         subscriptionId,
         smsStatus,
         smsError,
-        pushStatus: wantsPush ? subscriptionId ? 'PENDING' : 'NO_SUBSCRIPTION' : undefined,
+        pushStatus: wantsPush ? (subscriptionId ? 'PENDING' : 'NO_SUBSCRIPTION') : undefined,
         pushError: wantsPush && !subscriptionId ? 'No OneSignal subscription is linked to this student.' : undefined,
-        deliveryStatus: smsStatus || (wantsPush ? subscriptionId ? 'PENDING' : 'NO_SUBSCRIPTION' : undefined),
+        deliveryStatus: smsStatus || (wantsPush ? (subscriptionId ? 'PENDING' : 'NO_SUBSCRIPTION') : undefined),
       }
     })
+    const lecturerId = course.lecturer_id ?? null
+    const lecturerName = course.lecturer__full_name || 'Course lecturer'
+    const excludedRecipients = recipientRows.filter((recipient) => recipient.smsStatus === 'SKIPPED' || recipient.pushStatus === 'NO_SUBSCRIPTION').length
 
-    const campaign = await Notification.create({
-      title: input.title,
-      message: pushText,
-      channel: input.channel,
-      className: input.className || undefined,
-      roomNumber: input.roomNumber || undefined,
-      classStartTime: input.classStartTime || undefined,
-      recipientType: 'course',
-      courseId: course._id,
-      lecturerId: (course.lecturerId as any)?._id ?? course.lecturerId,
-      totalRecipients: studentRecords.length,
-      excludedRecipients: recipientRows.filter((recipient) => recipient.smsStatus === 'SKIPPED' || recipient.pushStatus === 'NO_SUBSCRIPTION').length,
-      status: 'PENDING',
-      initiatedBy: operatorKey,
-      idempotencyKey: input.requestId,
-      recipients: recipientRows,
+    campaignId = await sql.begin(async (tx) => {
+      const [campaignRow] = await tx`insert into public.notifications
+        (title, message, channel, class_name, room_number, class_start_time, recipient_type, course_id, lecturer_id, total_recipients, excluded_recipients, status, initiated_by, idempotency_key)
+        values (${input.title}, ${pushText}, ${input.channel}, ${input.className || null}, ${input.roomNumber || null}, ${input.classStartTime || null}, 'course', ${course.id}, ${lecturerId}, ${studentRecords.length}, ${excludedRecipients}, 'PENDING', ${operatorKey}, ${input.requestId})
+        returning id`
+      await tx`insert into public.notification_recipients ${tx(recipientRows.map((recipient) => ({
+        campaign_id: campaignRow.id,
+        student_id: recipient.studentId,
+        full_name: recipient.fullName,
+        ugr: recipient.ugr,
+        phone: recipient.phone,
+        subscription_id: recipient.subscriptionId ?? null,
+        delivery_status: recipient.deliveryStatus ?? null,
+        sms_status: recipient.smsStatus ?? null,
+        sms_error: recipient.smsError ?? null,
+        push_status: recipient.pushStatus ?? null,
+        push_error: recipient.pushError ?? null,
+      })), 'campaign_id', 'student_id', 'full_name', 'ugr', 'phone', 'subscription_id', 'delivery_status', 'sms_status', 'sms_error', 'push_status', 'push_error')}`
+      if (wantsSms) {
+        await tx`insert into public.sms_deliveries ${tx(recipientRows.map((recipient) => ({
+          campaign_id: campaignRow.id,
+          student_id: recipient.studentId,
+          recipient_phone: normalizeEthiopianPhone(recipient.phone) ?? '',
+          message: smsText,
+          status: recipient.smsStatus,
+          error_message: recipient.smsError ?? null,
+          idempotency_key: `${requestId}:${recipient.studentId}:sms`,
+          attempts: 0,
+        })), 'campaign_id', 'student_id', 'recipient_phone', 'message', 'status', 'error_message', 'idempotency_key', 'attempts')}`
+      }
+      await tx`insert into public.in_app_notifications ${tx(studentRecords.map((student) => ({
+        campaign_id: campaignRow.id,
+        student_id: student.id,
+        title: input.title,
+        message: pushText,
+        lecturer_name: lecturerName,
+      })), 'campaign_id', 'student_id', 'title', 'message', 'lecturer_name')}`
+      return campaignRow.id as string
     })
-    campaignId = String(campaign._id)
-
-    if (wantsSms) {
-      await SmsDelivery.insertMany(recipientRows.map((recipient) => ({
-        campaignId: campaign._id,
-        studentId: recipient.studentId,
-        recipientPhone: normalizeEthiopianPhone(recipient.phone) ?? '',
-        message: smsText,
-        status: recipient.smsStatus,
-        errorMessage: recipient.smsError,
-        idempotencyKey: `${input.requestId}:${String(recipient.studentId)}:sms`,
-        attempts: 0,
-      })))
-    }
-
-    await InAppNotification.insertMany(studentRecords.map((student) => ({
-      campaignId: campaign._id,
-      studentId: student._id,
-      title: input.title,
-      message: pushText,
-      lecturerName: (course.lecturerId as any)?.fullName || 'Course lecturer',
-    })))
 
     const run = await start(deliverBroadcastWorkflow, [campaignId])
-    await Notification.updateOne({ _id: campaign._id }, { $set: { workflowRunId: run.runId } })
+    await sql`update public.notifications set workflow_run_id = ${run.runId} where id = ${campaignId}`
     return initialCampaignResponse(campaignId)
   } catch (error) {
-    if ((error as any)?.code === 11000 && !campaignId) {
+    if (sql && isUniqueViolation(error) && !campaignId) {
       try {
-        const duplicate = requestId ? await Notification.findOne({ idempotencyKey: requestId }).select('_id').lean() : null
-        if (duplicate) return initialCampaignResponse(String(duplicate._id), 200)
+        const [duplicate] = requestId ? await sql`select id from public.notifications where idempotency_key = ${requestId} limit 1` : []
+        if (duplicate) return initialCampaignResponse(String(duplicate.id), 200)
       } catch { /* Return the original validation or persistence error. */ }
     }
-    if (campaignId) {
-      await SmsDelivery.updateMany({ campaignId, status: { $in: ['PENDING', 'SENDING'] } }, { $set: { status: 'FAILED', errorMessage: 'Delivery workflow could not be started.' } }).catch(() => undefined)
-      await Notification.updateOne({ _id: campaignId }, { $set: { status: 'FAILED' } }).catch(() => undefined)
+    if (sql && campaignId) {
+      await sql`update public.sms_deliveries set status = 'FAILED', error_message = 'Delivery workflow could not be started.'
+        where campaign_id = ${campaignId} and status in ('PENDING', 'SENDING')`.catch(() => undefined)
+      await sql`update public.notifications set status = 'FAILED' where id = ${campaignId}`.catch(() => undefined)
     }
     const isInputError = error instanceof z.ZodError || error instanceof SyntaxError
     const message = error instanceof z.ZodError ? error.issues[0]?.message : error instanceof Error ? error.message : 'Notification could not be queued.'

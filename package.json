@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start",
     "test:sms": "node --experimental-strip-types --test scripts/sms-hub.test.mjs",
+    "migrate:postgres": "node --env-file-if-exists=.env.development.local scripts/migrate-mongo-to-supabase.mjs",
     "seed:attendance": "node --env-file-if-exists=/vercel/share/.env.project scripts/seed-attendance.mjs"
   },
   "dependencies": {
@@ -19,6 +20,7 @@
     "mongodb": "^7.8.0",
     "mongoose": "^9.10.3",
     "next": "16.3.3",
+    "postgres": "^4.4.0",
     "qrcode": "^1.5.4",
     "react": "^19",
     "react-dom": "^19",

@@ -152,7 +152,7 @@ export default function StudentRecords() {
           Student registration
         </h2>
         <p className="mt-1 text-sm text-[#858698]">
-          Register students and manage saved records from MongoDB.
+          Register students and manage saved records from Supabase.
         </p>
       </div>
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(300px,390px)_minmax(0,1fr)]">
