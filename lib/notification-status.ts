@@ -1,4 +1,4 @@
-import { Notification, SmsDelivery } from '@/lib/models'
+import { getSql } from '@/lib/db'
 
 const SMS_SUCCESS = new Set(['QUEUED', 'SENT', 'DELIVERED', 'ACCEPTED'])
 const SMS_FINISHED = new Set(['SENT', 'DELIVERED', 'FAILED', 'SKIPPED', 'TEST_PASSED', 'ACCEPTED'])
@@ -6,12 +6,14 @@ const PUSH_SUCCESS = new Set(['QUEUED', 'SENT'])
 const PUSH_FINISHED = new Set(['QUEUED', 'SENT', 'FAILED', 'NO_SUBSCRIPTION'])
 
 export async function refreshCampaignStatus(campaignId: string) {
-  const campaign = await Notification.findById(campaignId).select('channel recipients').lean()
+  const sql = getSql()
+  const [campaign] = await sql`select id, channel from public.notifications where id = ${campaignId} limit 1`
   if (!campaign) return null
 
-  const smsDeliveries = await SmsDelivery.find({ campaignId }).select('status').lean()
+  const smsDeliveries = await sql`select status from public.sms_deliveries where campaign_id = ${campaignId}`
+  const recipients = await sql`select sms_status, push_status from public.notification_recipients where campaign_id = ${campaignId}`
   const smsStatuses: string[] = smsDeliveries.map((delivery: any) => String(delivery.status))
-  const pushStatuses: string[] = (campaign.recipients ?? []).map((recipient: any) => String(recipient.pushStatus || ''))
+  const pushStatuses: string[] = recipients.map((recipient: any) => String(recipient.push_status || ''))
   const smsRequested = campaign.channel === 'SMS' || campaign.channel === 'BOTH'
   const pushRequested = campaign.channel === 'PUSH' || campaign.channel === 'BOTH'
   const smsSuccessful = smsStatuses.filter((status) => SMS_SUCCESS.has(status)).length
@@ -41,30 +43,28 @@ export async function refreshCampaignStatus(campaignId: string) {
   else if (allSmsDelivered && !pushRequested) status = 'DELIVERED'
   else status = 'SENT'
 
-  const successfulMessages = (campaign.recipients ?? []).filter((recipient: any) => SMS_SUCCESS.has(String(recipient.smsStatus || '')) || PUSH_SUCCESS.has(String(recipient.pushStatus || ''))).length
-  const failedMessages = (campaign.recipients ?? []).filter((recipient: any) => {
-    const smsFailed = !smsRequested || ['FAILED', 'SKIPPED'].includes(String(recipient.smsStatus || ''))
-    const pushFailed = !pushRequested || ['FAILED', 'NO_SUBSCRIPTION'].includes(String(recipient.pushStatus || ''))
+  const successfulMessages = recipients.filter((recipient: any) => SMS_SUCCESS.has(String(recipient.sms_status || '')) || PUSH_SUCCESS.has(String(recipient.push_status || ''))).length
+  const failedMessages = recipients.filter((recipient: any) => {
+    const smsFailed = !smsRequested || ['FAILED', 'SKIPPED'].includes(String(recipient.sms_status || ''))
+    const pushFailed = !pushRequested || ['FAILED', 'NO_SUBSCRIPTION'].includes(String(recipient.push_status || ''))
     return smsFailed && pushFailed
   }).length
 
-  await Notification.updateOne({ _id: campaignId }, {
-    $set: {
-      status,
-      successfulMessages,
-      failedMessages,
-      smsSuccessfulMessages: smsSuccessful,
-      smsQueuedMessages: smsQueued,
-      smsSentMessages: smsSent,
-      smsDeliveredMessages: smsDelivered,
-      smsFailedMessages: smsFailed,
-      smsTestMessages: smsTested,
-      pushSuccessfulMessages: pushQueued,
-      pushQueuedMessages: pushQueued,
-      pushFailedMessages: pushFailed,
-      pushSkippedMessages: pushSkipped,
-    },
-  })
+  await sql`update public.notifications set
+      status = ${status},
+      successful_messages = ${successfulMessages},
+      failed_messages = ${failedMessages},
+      sms_successful_messages = ${smsSuccessful},
+      sms_queued_messages = ${smsQueued},
+      sms_sent_messages = ${smsSent},
+      sms_delivered_messages = ${smsDelivered},
+      sms_failed_messages = ${smsFailed},
+      sms_test_messages = ${smsTested},
+      push_successful_messages = ${pushQueued},
+      push_queued_messages = ${pushQueued},
+      push_failed_messages = ${pushFailed},
+      push_skipped_messages = ${pushSkipped}
+    where id = ${campaignId}`
 
   return { status, successfulMessages, failedMessages, smsSuccessful, smsQueued, smsSent, smsDelivered, smsFailed, smsTested, pushQueued, pushFailed, pushSkipped }
 }

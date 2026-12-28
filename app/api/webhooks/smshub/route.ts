@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
-import { connectDb, Notification, SmsDelivery } from '@/lib/models'
+import { getSql } from '@/lib/db'
 import { refreshCampaignStatus } from '@/lib/notification-status'
 
 export const runtime = 'nodejs'
@@ -44,29 +44,27 @@ export async function POST(request: Request) {
   if (!messageId) return NextResponse.json({ error: 'Webhook message ID is missing.' }, { status: 400 })
 
   try {
-    await connectDb()
-    const delivery = await SmsDelivery.findOne({ providerMessageId: messageId }).select('_id campaignId studentId status webhookDeliveryIds').lean()
+    const sql = getSql()
+    const [delivery] = await sql`select id, campaign_id, student_id, status, webhook_delivery_ids from public.sms_deliveries where provider_message_id = ${messageId} limit 1`
     if (!delivery) return NextResponse.json({ error: 'Delivery record is not available yet.' }, { status: 503 })
-    if ((delivery.webhookDeliveryIds ?? []).includes(eventId)) return NextResponse.json({ received: true, duplicate: true })
+    if ((delivery.webhook_delivery_ids ?? []).includes(eventId)) return NextResponse.json({ received: true, duplicate: true })
 
     const currentStatus = String(delivery.status)
     const resolvedStatus = (priority[currentStatus] ?? 0) > (priority[nextStatus] ?? 0) ? currentStatus : nextStatus
     const eventDate = new Date(event?.created || Date.now())
     const occurredAt = Number.isNaN(eventDate.getTime()) ? new Date() : eventDate
-    const errorMessage = nextStatus === 'FAILED' ? String(event?.data?.error || event?.data?.message || 'SMSHub reported delivery failure.') : undefined
-    await SmsDelivery.updateOne({ _id: delivery._id, webhookDeliveryIds: { $ne: eventId } }, {
-      $set: {
-        status: resolvedStatus,
-        ...(resolvedStatus === 'SENT' || resolvedStatus === 'DELIVERED' ? { sentAt: occurredAt } : {}),
-        ...(resolvedStatus === 'DELIVERED' ? { deliveredAt: occurredAt } : {}),
-        ...(errorMessage ? { errorMessage } : {}),
-      },
-      $addToSet: { webhookDeliveryIds: eventId },
-    })
-    await Notification.updateOne({ _id: delivery.campaignId, 'recipients.studentId': delivery.studentId }, {
-      $set: { 'recipients.$.smsStatus': resolvedStatus, ...(errorMessage ? { 'recipients.$.smsError': errorMessage } : {}) },
-    })
-    await refreshCampaignStatus(String(delivery.campaignId))
+    const errorMessage = nextStatus === 'FAILED' ? String(event?.data?.error || event?.data?.message || 'SMSHub reported delivery failure.') : null
+    await sql`update public.sms_deliveries set
+        status = ${resolvedStatus},
+        sent_at = case when ${resolvedStatus} in ('SENT', 'DELIVERED') then ${occurredAt} else sent_at end,
+        delivered_at = case when ${resolvedStatus} = 'DELIVERED' then ${occurredAt} else delivered_at end,
+        error_message = coalesce(${errorMessage}, error_message),
+        webhook_delivery_ids = array_append(webhook_delivery_ids, ${eventId})
+      where id = ${delivery.id} and not (${eventId} = any(webhook_delivery_ids))`
+    await sql`update public.notification_recipients
+      set sms_status = ${resolvedStatus}, sms_error = coalesce(${errorMessage}, sms_error)
+      where campaign_id = ${delivery.campaign_id} and student_id = ${delivery.student_id}`
+    await refreshCampaignStatus(String(delivery.campaign_id))
     return NextResponse.json({ received: true })
   } catch (error) {
     console.error('[smshub] webhook update failed', error instanceof Error ? error.message : error)

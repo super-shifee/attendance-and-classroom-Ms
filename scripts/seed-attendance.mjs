@@ -1,22 +1,19 @@
-import mongoose from 'mongoose'
+import postgres from 'postgres'
 
 // This script is intentionally opt-in; it only creates records when an administrator runs it.
-const uri = process.env.MONGODB_URI
-if (!uri) throw new Error('MONGODB_URI is not configured')
+const url = (process.env.POSTGRES_URL_NON_POOLING || process.env.POSTGRES_URL || '').trim()
+if (!url) throw new Error('POSTGRES_URL is not configured')
 
-const id = mongoose.Schema.Types.ObjectId
-const base = { timestamps: true }
-const User = mongoose.models.User || mongoose.model('User', new mongoose.Schema({ name: { type: String, required: true }, email: { type: String, required: true }, role: { type: String, enum: ['STUDENT', 'LECTURER', 'ADMIN'], required: true }, passwordHash: String }, base))
-const Lecturer = mongoose.models.Lecturer || mongoose.model('Lecturer', new mongoose.Schema({ userId: { type: id, ref: 'User', required: true }, fullName: { type: String, required: true }, staffId: { type: String, required: true }, campus: { type: String, required: true } }, base))
-const Course = mongoose.models.Course || mongoose.model('Course', new mongoose.Schema({ code: { type: String, required: true, uppercase: true }, name: { type: String, required: true }, lecturerId: { type: id, ref: 'Lecturer', required: true }, studentIds: [id] }, base))
-const Classroom = mongoose.models.Classroom || mongoose.model('Classroom', new mongoose.Schema({ name: { type: String, required: true }, campus: { type: String, required: true }, latitude: { type: Number, required: true }, longitude: { type: Number, required: true }, radiusMeters: { type: Number, default: 100, min: 10 } }, base))
-const Student = mongoose.models.Student || mongoose.model('Student', new mongoose.Schema({ fullName: { type: String, required: true }, ugr: { type: String, required: true }, registeredCourses: [String], registeredCourseIds: [id] }, base))
+const sql = postgres(url, { prepare: false, max: 1 })
 
-await mongoose.connect(uri, { bufferCommands: false })
 try {
-  const user = await User.findOne({ email: 'daniel.lecturer@attendly.local' }) || await User.create({ name: 'Dr. Daniel', email: 'daniel.lecturer@attendly.local', role: 'LECTURER' })
-  const lecturer = await Lecturer.findOne({ staffId: 'DAN001' }) || await Lecturer.create({ userId: user._id, fullName: 'Dr. Daniel', staffId: 'DAN001', campus: 'Main Campus' })
-  const classroom = await Classroom.findOne({ name: '204', campus: 'Main Campus' }) || await Classroom.create({ name: '204', campus: 'Main Campus', latitude: 5.6037, longitude: -0.187, radiusMeters: 100 })
+  const [foundUser] = await sql`select id from public.users where email = ${'daniel.lecturer@attendly.local'} limit 1`
+  const user = foundUser ?? (await sql`insert into public.users (name, email, role) values (${'Dr. Daniel'}, ${'daniel.lecturer@attendly.local'}, 'LECTURER') returning id`)[0]
+  const [foundLecturer] = await sql`select id from public.lecturers where staff_id = ${'DAN001'} limit 1`
+  const lecturer = foundLecturer ?? (await sql`insert into public.lecturers (user_id, full_name, staff_id, campus) values (${user.id}, ${'Dr. Daniel'}, ${'DAN001'}, ${'Main Campus'}) returning id`)[0]
+  const [foundClassroom] = await sql`select id from public.classrooms where name = ${'204'} and campus = ${'Main Campus'} limit 1`
+  const classroom = foundClassroom ?? (await sql`insert into public.classrooms (name, campus, latitude, longitude, radius_meters) values (${'204'}, ${'Main Campus'}, ${5.6037}, ${-0.187}, ${100}) returning id`)[0]
+
   const lecturerSpecs = [
     ['Pending Lecturer 01', 'lecturer01@pending.attendly.local', 'PENDING001'],
     ['Pending Lecturer 02', 'lecturer02@pending.attendly.local', 'PENDING002'],
@@ -28,17 +25,13 @@ try {
   ]
   const pendingLecturers = []
   for (const [name, email, staffId] of lecturerSpecs) {
-    const pendingUser = await User.findOneAndUpdate(
-      { email },
-      { $setOnInsert: { name, email, role: 'LECTURER' } },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
-    )
-    pendingLecturers.push(await Lecturer.findOneAndUpdate(
-      { staffId },
-      { $setOnInsert: { userId: pendingUser._id, fullName: name, staffId, campus: 'Main Campus' } },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
-    ))
+    const [foundPendingUser] = await sql`select id from public.users where email = ${email} limit 1`
+    const pendingUser = foundPendingUser ?? (await sql`insert into public.users (name, email, role) values (${name}, ${email}, 'LECTURER') returning id`)[0]
+    const [foundPendingLecturer] = await sql`select id from public.lecturers where staff_id = ${staffId} limit 1`
+    const pendingLecturer = foundPendingLecturer ?? (await sql`insert into public.lecturers (user_id, full_name, staff_id, campus) values (${pendingUser.id}, ${name}, ${staffId}, ${'Main Campus'}) returning id`)[0]
+    pendingLecturers.push(pendingLecturer)
   }
+
   const registeredCourses = [
     ['OPERATING-SYSTEM', 'Operating System', 0],
     ['JAVA-PROGRAMMING', 'Java Programming', 1],
@@ -50,23 +43,25 @@ try {
   ]
   const courses = []
   for (const [code, name, lecturerIndex] of registeredCourses) {
-    courses.push(await Course.findOneAndUpdate(
-      { code },
-      { $set: { name, lecturerId: pendingLecturers[lecturerIndex]._id }, $setOnInsert: { studentIds: [] } },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
-    ))
+    const [foundCourse] = await sql`select id from public.courses where code = ${code} limit 1`
+    const course = foundCourse
+      ? (await sql`update public.courses set name = ${name}, lecturer_id = ${pendingLecturers[lecturerIndex].id} where id = ${foundCourse.id} returning id, name`)[0]
+      : (await sql`insert into public.courses (code, name, lecturer_id) values (${code}, ${name}, ${pendingLecturers[lecturerIndex].id}) returning id, name`)[0]
+    courses.push(course)
   }
-  const courseByName = new Map(courses.map((course) => [course.name.trim().toLowerCase(), course]))
-  const students = await Student.find({ registeredCourses: { $exists: true, $ne: [] } }).select('_id registeredCourses registeredCourseIds').lean()
-  for (const student of students) {
-    const enrolledCourses = (student.registeredCourses ?? []).map((name) => courseByName.get(String(name).trim().toLowerCase())).filter(Boolean)
-    const courseIds = enrolledCourses.map((course) => course._id)
-    if (!courseIds.length) continue
-    await Student.updateOne({ _id: student._id }, { $addToSet: { registeredCourseIds: { $each: courseIds } } })
-    await Course.updateMany({ _id: { $in: courseIds } }, { $addToSet: { studentIds: student._id } })
+
+  // Student ↔ course relationships live in course_enrollments; enrollments are
+  // preserved by the migration and maintained by the course-management routes.
+  const counts = {
+    users: (await sql`select count(*)::int as n from public.users`)[0].n,
+    lecturers: (await sql`select count(*)::int as n from public.lecturers`)[0].n,
+    students: (await sql`select count(*)::int as n from public.students`)[0].n,
+    courses: (await sql`select count(*)::int as n from public.courses`)[0].n,
+    classrooms: (await sql`select count(*)::int as n from public.classrooms`)[0].n,
+    courseEnrollments: (await sql`select count(*)::int as n from public.course_enrollments`)[0].n,
   }
-  const counts = { users: await User.countDocuments(), lecturers: await Lecturer.countDocuments(), students: await Student.countDocuments(), courses: await Course.countDocuments(), classrooms: await Classroom.countDocuments() }
-  console.log(JSON.stringify({ database: mongoose.connection.name, records: { userId: String(user._id), lecturerId: String(lecturer._id), courseIds: courses.map((course) => String(course._id)), classroomId: String(classroom._id) }, counts }))
+  const database = (await sql`select current_database() as name`)[0].name
+  console.log(JSON.stringify({ database, records: { userId: String(user.id), lecturerId: String(lecturer.id), courseIds: courses.map((course) => String(course.id)), classroomId: String(classroom.id) }, counts }))
 } finally {
-  await mongoose.disconnect()
+  await sql.end({ timeout: 3 }).catch(() => undefined)
 }

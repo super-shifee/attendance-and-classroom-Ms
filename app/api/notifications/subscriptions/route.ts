@@ -1,6 +1,5 @@
-import mongoose from 'mongoose'
-import { Student, StudentPushSubscription } from '@/lib/models'
 import { error, json, requireDb } from '@/lib/attendance-api'
+import { getSql, isUniqueViolation } from '@/lib/db'
 import { z } from 'zod'
 
 export const runtime = 'nodejs'
@@ -17,17 +16,17 @@ export async function PUT(request: Request) {
   const parsed = z.object({ studentId: z.string().regex(/^[a-f\d]{24}$/i), subscriptionId: subscriptionIdSchema }).safeParse(body)
   if (!parsed.success) return error(parsed.error.issues[0]?.message ?? 'Invalid push subscription mapping.')
 
+  const sql = getSql()
   try {
-    const student = await Student.findById(parsed.data.studentId).select('_id').lean()
+    const [student] = await sql`select id from public.students where id = ${parsed.data.studentId} limit 1`
     if (!student) return error('Student was not found.', 404)
-    const mapping = await StudentPushSubscription.findOneAndUpdate(
-      { studentId: student._id },
-      { $set: { subscriptionId: parsed.data.subscriptionId, linkedAt: new Date() } },
-      { upsert: true, new: true, runValidators: true },
-    ).lean()
-    return json({ mapping: { studentId: String(mapping.studentId), subscriptionId: mapping.subscriptionId } })
-  } catch (cause: any) {
-    if (cause?.code === 11000) return error('That OneSignal subscription is already linked to another student.', 409)
+    const [mapping] = await sql`insert into public.student_push_subscriptions (student_id, subscription_id, linked_at)
+      values (${student.id}, ${parsed.data.subscriptionId}, now())
+      on conflict (student_id) do update set subscription_id = excluded.subscription_id, linked_at = now()
+      returning student_id, subscription_id`
+    return json({ mapping: { studentId: mapping.student_id, subscriptionId: mapping.subscription_id } })
+  } catch (cause) {
+    if (isUniqueViolation(cause)) return error('That OneSignal subscription is already linked to another student.', 409)
     console.error('[notifications] subscription mapping failed', cause instanceof Error ? cause.message : cause)
     return error('The OneSignal subscription could not be linked.', 500)
   }
@@ -37,7 +36,8 @@ export async function DELETE(request: Request) {
   const unavailable = await requireDb()
   if (unavailable) return unavailable
   const studentId = new URL(request.url).searchParams.get('studentId')
-  if (!studentId || !mongoose.Types.ObjectId.isValid(studentId)) return error('A valid studentId is required.')
-  await StudentPushSubscription.deleteOne({ studentId })
+  if (!studentId || !/^[a-f\d]{24}$/i.test(studentId)) return error('A valid studentId is required.')
+  const sql = getSql()
+  await sql`delete from public.student_push_subscriptions where student_id = ${studentId}`
   return json({ removed: true })
 }

@@ -1,14 +1,14 @@
 import StudentNotifications from '@/components/student-notifications'
-import { connectDb, Student } from '@/lib/models'
+import { getSql } from '@/lib/db'
 
 export const metadata = { title: 'Announcements · Attendly', description: 'Read academic announcements from Attendly lecturers.' }
 
 export default async function StudentPage() {
   let studentId = ''
   try {
-    await connectDb()
-    const student = await Student.findOne().select('_id').sort({ fullName: 1 }).lean()
-    studentId = student ? String(student._id) : ''
+    const sql = getSql()
+    const [student] = await sql`select id from public.students order by full_name asc limit 1`
+    studentId = student ? String(student.id) : ''
   } catch {
     studentId = ''
   }
