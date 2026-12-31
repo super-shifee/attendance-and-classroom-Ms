@@ -9,6 +9,9 @@
     "start": "next start",
     "test:sms": "node --experimental-strip-types --test scripts/sms-hub.test.mjs",
     "migrate:postgres": "node --env-file-if-exists=.env.development.local scripts/migrate-mongo-to-supabase.mjs",
+    "migrate:rbac": "node --env-file-if-exists=.env.development.local scripts/apply-migrations.mjs",
+    "test:rbac": "node --env-file-if-exists=.env.development.local scripts/rbac-smoke.mjs",
+    "create:admin": "node --env-file-if-exists=.env.development.local scripts/create-admin.mjs",
     "seed:attendance": "node --env-file-if-exists=/vercel/share/.env.project scripts/seed-attendance.mjs"
   },
   "dependencies": {

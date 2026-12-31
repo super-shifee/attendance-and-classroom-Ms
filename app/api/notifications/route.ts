@@ -6,6 +6,9 @@ import { mapInAppNotification, mapNotification, mapSmsDelivery } from '@/lib/row
 import { pushConfigured } from '@/lib/onesignal'
 import { broadcastTestOnly, normalizeEthiopianPhone, smsConfigured, smsConfigurationMessage, smsTestMode } from '@/lib/sms'
 import { deliverBroadcastWorkflow } from '@/workflows/broadcast'
+import { isDenied, requireAnyApiActor, requireApiActor } from '@/lib/auth/guards'
+import { canStaffViewCourse, loadCourseRef, visibleStudentIds } from '@/lib/auth/scope'
+import type { Actor } from '@/lib/auth/actor'
 
 const MAX_RECIPIENTS = 200
 const cleanText = (value: string) => value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim()
@@ -69,21 +72,45 @@ async function loadCampaign(sql: Db, campaignId: string) {
 }
 
 async function loadCourseStudents(sql: Db, courseId: string) {
-  return sql`select s.id, s.full_name, s.ugr, s.phone_number, s.phone, s.department
+  return sql`select s.id, s.user_id, s.full_name, s.ugr, s.phone_number, s.phone, s.department
     from public.course_enrollments e
     join public.students s on s.id = e.student_id
     where e.course_id = ${courseId}
     order by s.full_name asc`
 }
 
+async function canViewCampaign(sql: Db, actor: Actor, campaignId: string) {
+  if (actor.user.role === 'ADMIN') return true
+  const [row] = await sql`select n.lecturer_id, n.department_id, c.lecturer_id as course_lecturer_id, c.department_id as course_department_id
+    from public.notifications n left join public.courses c on c.id = n.course_id
+    where n.id = ${campaignId} limit 1`
+  if (!row) return false
+  if (actor.user.role === 'HOD') return Boolean(actor.departmentId) && (row.department_id === actor.departmentId || row.course_department_id === actor.departmentId)
+  if (actor.user.role === 'LECTURER') return Boolean(actor.lecturer) && (row.lecturer_id === actor.lecturer!.id || row.course_lecturer_id === actor.lecturer!.id)
+  return false
+}
+
 export async function GET(request: Request) {
+  const guard = await requireAnyApiActor()
+  if (isDenied(guard)) return guard
+  const actor = guard
   try {
     const sql = getSql()
     const params = new URL(request.url).searchParams
     const studentId = params.get('studentId')
     const campaignId = params.get('campaignId')
     const courseId = params.get('courseId')
+
+    if (actor.user.role === 'STUDENT') {
+      if (!actor.student) return NextResponse.json({ error: 'No student record is linked to this account.' }, { status: 403 })
+      if (studentId && studentId !== actor.student.id) return NextResponse.json({ error: 'You can only view your own notifications.' }, { status: 403 })
+      if (campaignId || courseId) return NextResponse.json({ error: 'You do not have access to that data.' }, { status: 403 })
+      const rows = await sql`select * from public.in_app_notifications where student_id = ${actor.student.id} order by created_at desc limit 100`
+      return NextResponse.json({ notifications: rows.map(mapInAppNotification) })
+    }
+
     if (campaignId) {
+      if (!await canViewCampaign(sql, actor, campaignId)) return NextResponse.json({ error: 'You do not have access to that campaign.' }, { status: 403 })
       const campaign = await loadCampaign(sql, campaignId)
       if (!campaign) return NextResponse.json({ error: 'Campaign not found.' }, { status: 404 })
       const deliveries = (await sql`select * from public.sms_deliveries where campaign_id = ${campaignId} order by created_at asc`).map(mapSmsDelivery)
@@ -107,11 +134,18 @@ export async function GET(request: Request) {
       })
     }
     if (studentId) {
+      const allowedStudents = await visibleStudentIds(sql, actor)
+      if (allowedStudents !== 'all' && !allowedStudents.includes(studentId)) {
+        return NextResponse.json({ error: 'You do not have access to that student.' }, { status: 403 })
+      }
       const rows = await sql`select * from public.in_app_notifications where student_id = ${studentId} order by created_at desc limit 100`
       return NextResponse.json({ notifications: rows.map(mapInAppNotification) })
     }
     if (courseId) {
       if (!/^[a-f\d]{24}$/i.test(courseId)) return NextResponse.json({ error: 'A valid courseId is required.' }, { status: 400 })
+      const courseRef = await loadCourseRef(sql, courseId)
+      if (!courseRef) return NextResponse.json({ error: 'Course not found.' }, { status: 404 })
+      if (!canStaffViewCourse(actor, courseRef)) return NextResponse.json({ error: 'You do not have access to this course.' }, { status: 403 })
       const [course] = await sql`select c.id, c.code, c.name, l.full_name as lecturer__full_name
         from public.courses c left join public.lecturers l on l.id = c.lecturer_id where c.id = ${courseId} limit 1`
       if (!course) return NextResponse.json({ error: 'Course not found.' }, { status: 404 })
@@ -130,14 +164,26 @@ export async function GET(request: Request) {
       })
     }
 
+    const campaignScope = actor.user.role === 'ADMIN'
+      ? sql`true`
+      : actor.user.role === 'HOD'
+        ? sql`(n.department_id = ${actor.departmentId} or c.department_id = ${actor.departmentId})`
+        : sql`(n.lecturer_id = ${actor.lecturer?.id ?? null} or c.lecturer_id = ${actor.lecturer?.id ?? null})`
+    const courseScope = actor.user.role === 'ADMIN'
+      ? sql`true`
+      : actor.user.role === 'HOD'
+        ? sql`c.department_id = ${actor.departmentId}`
+        : sql`c.lecturer_id = ${actor.lecturer?.id ?? null}`
     const [notificationRows, courseRows] = await Promise.all([
       sql`select n.*, c.id as course__id, c.code as course__code, c.name as course__name, l.id as lecturer__id, l.full_name as lecturer__full_name
         from public.notifications n
         left join public.courses c on c.id = n.course_id
         left join public.lecturers l on l.id = n.lecturer_id
+        where ${campaignScope}
         order by n.created_at desc limit 100`,
       sql`select c.id, c.code, c.name, l.full_name as lecturer__full_name
         from public.courses c left join public.lecturers l on l.id = c.lecturer_id
+        where ${courseScope}
         order by c.name asc`,
     ])
     const recipientRows = notificationRows.length
@@ -216,6 +262,9 @@ async function initialCampaignResponse(campaignId: string, statusCode = 202) {
 }
 
 export async function POST(request: Request) {
+  const guard = await requireApiActor(['LECTURER', 'HOD', 'ADMIN'])
+  if (isDenied(guard)) return guard
+  const actor = guard
   let campaignId = ''
   let requestId = ''
   let sql: Db | undefined
@@ -232,16 +281,18 @@ export async function POST(request: Request) {
     const [duplicate] = await sql`select id from public.notifications where idempotency_key = ${input.requestId} limit 1`
     if (duplicate) return initialCampaignResponse(String(duplicate.id), 200)
 
-    const operatorIp = request.headers.get('x-real-ip') || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown-operator'
-    const operatorKey = `testing-operator:${operatorIp}`
+    const operatorKey = `user:${actor.user.id}`
     const [{ count: recentCampaigns }] = await sql`select count(*)::int as count from public.notifications where initiated_by = ${operatorKey} and created_at >= now() - interval '1 hour'`
     const [lastCampaign] = await sql`select id from public.notifications where initiated_by = ${operatorKey} and created_at >= now() - interval '1 minute' limit 1`
     if (lastCampaign || recentCampaigns >= 3) return NextResponse.json({ error: 'Rate limit reached. Wait at least one minute between campaigns and send no more than three campaigns per hour.' }, { status: 429 })
 
-    const [course] = await sql`select c.id, c.code, c.name, c.lecturer_id, l.full_name as lecturer__full_name
+    const [course] = await sql`select c.id, c.code, c.name, c.lecturer_id, c.department_id, l.full_name as lecturer__full_name
       from public.courses c left join public.lecturers l on l.id = c.lecturer_id
       where c.id = ${input.courseId} limit 1`
     if (!course) return NextResponse.json({ error: 'Course not found.' }, { status: 404 })
+    if (!canStaffViewCourse(actor, { lecturer_id: course.lecturer_id, department_id: course.department_id ?? null })) {
+      return NextResponse.json({ error: 'You can only notify students in courses you manage.' }, { status: 403 })
+    }
     const enrolledStudents = await loadCourseStudents(sql, course.id)
     const studentsById = new Map(enrolledStudents.map((student: any) => [String(student.id), student]))
     if (new Set(input.studentIds).size !== input.studentIds.length) return NextResponse.json({ error: 'The selected student list contains duplicates.' }, { status: 400 })
@@ -303,8 +354,8 @@ export async function POST(request: Request) {
 
     campaignId = await sql.begin(async (tx) => {
       const [campaignRow] = await tx`insert into public.notifications
-        (title, message, channel, class_name, room_number, class_start_time, recipient_type, course_id, lecturer_id, total_recipients, excluded_recipients, status, initiated_by, idempotency_key)
-        values (${input.title}, ${pushText}, ${input.channel}, ${input.className || null}, ${input.roomNumber || null}, ${input.classStartTime || null}, 'course', ${course.id}, ${lecturerId}, ${studentRecords.length}, ${excludedRecipients}, 'PENDING', ${operatorKey}, ${input.requestId})
+        (title, message, channel, class_name, room_number, class_start_time, recipient_type, course_id, lecturer_id, department_id, total_recipients, excluded_recipients, status, initiated_by, idempotency_key)
+        values (${input.title}, ${pushText}, ${input.channel}, ${input.className || null}, ${input.roomNumber || null}, ${input.classStartTime || null}, 'course', ${course.id}, ${lecturerId}, ${course.department_id ?? null}, ${studentRecords.length}, ${excludedRecipients}, 'PENDING', ${operatorKey}, ${input.requestId})
         returning id`
       await tx`insert into public.notification_recipients ${tx(recipientRows.map((recipient) => ({
         campaign_id: campaignRow.id,
@@ -334,10 +385,12 @@ export async function POST(request: Request) {
       await tx`insert into public.in_app_notifications ${tx(studentRecords.map((student) => ({
         campaign_id: campaignRow.id,
         student_id: student.id,
+        user_id: student.user_id ?? null,
+        author_user_id: actor.user.id,
         title: input.title,
         message: pushText,
         lecturer_name: lecturerName,
-      })), 'campaign_id', 'student_id', 'title', 'message', 'lecturer_name')}`
+      })), 'campaign_id', 'student_id', 'user_id', 'author_user_id', 'title', 'message', 'lecturer_name')}`
       return campaignRow.id as string
     })
 
