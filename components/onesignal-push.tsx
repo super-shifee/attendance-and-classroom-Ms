@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Script from 'next/script'
 import { Bell, BellRing } from 'lucide-react'
 
@@ -26,11 +26,11 @@ declare global {
 
 type PushState = 'loading' | 'ready' | 'subscribed' | 'denied' | 'error'
 
-export default function OneSignalPush() {
+export default function OneSignalPush({ linkForStudent = false }: { linkForStudent?: boolean }) {
   const [pushState, setPushState] = useState<PushState>('loading')
   const [subscriptionId, setSubscriptionId] = useState('')
-  const [copied, setCopied] = useState(false)
   const initializationQueued = useRef(false)
+  const linkedSubscriptionId = useRef('')
 
   const initialize = useCallback(() => {
     if (initializationQueued.current) return
@@ -59,6 +59,19 @@ export default function OneSignalPush() {
     window.OneSignalDeferred = queue
   }, [])
 
+  // A signed-in student's browser subscription is linked to their own record
+  // automatically; the API ignores any client-supplied student id.
+  useEffect(() => {
+    if (!linkForStudent || pushState !== 'subscribed' || !subscriptionId) return
+    if (linkedSubscriptionId.current === subscriptionId) return
+    linkedSubscriptionId.current = subscriptionId
+    fetch('/api/notifications/subscriptions', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ subscriptionId }),
+    }).catch(() => { linkedSubscriptionId.current = '' })
+  }, [linkForStudent, pushState, subscriptionId])
+
   const requestPush = useCallback(() => {
     const queue = window.OneSignalDeferred
     if (!queue) return
@@ -77,7 +90,7 @@ export default function OneSignalPush() {
   return <>
     <Script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" strategy="afterInteractive" onReady={initialize} />
     {pushState !== 'loading' && <div className="fixed bottom-4 right-4 z-40 max-w-[calc(100vw-2rem)]">
-      {pushState === 'subscribed' ? <div role="status" className="max-w-72 rounded-2xl border border-emerald-200 bg-white px-4 py-3 text-sm font-semibold text-emerald-700 shadow-lg"><div className="flex items-center gap-2"><BellRing size={17} aria-hidden="true" /> Notifications enabled</div>{subscriptionId && <button type="button" onClick={() => navigator.clipboard.writeText(subscriptionId).then(() => setCopied(true)).catch(() => setCopied(false))} className="mt-2 block break-all text-left text-[10px] font-medium text-slate-500 underline underline-offset-2">{copied ? 'Subscription ID copied' : `Copy subscription ID: ${subscriptionId}`}</button>}</div> : pushState === 'denied' ? <div role="status" className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 shadow-lg">Notifications are blocked in your browser settings.</div> : <button type="button" onClick={requestPush} className="flex min-h-11 items-center gap-2 rounded-full bg-[#5046e5] px-4 py-3 text-sm font-semibold text-white shadow-lg transition hover:bg-[#4339d0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5046e5] focus-visible:ring-offset-2" aria-label="Enable push notifications"><Bell size={17} aria-hidden="true" /> Enable notifications</button>}
+      {pushState === 'subscribed' ? <div role="status" className="max-w-72 rounded-2xl border border-success/30 bg-card px-4 py-3 text-sm font-semibold text-success shadow-lg"><div className="flex items-center gap-2"><BellRing size={17} aria-hidden="true" /> Notifications enabled</div></div> : pushState === 'denied' ? <div role="status" className="rounded-2xl border border-border bg-card px-4 py-3 text-xs text-muted-foreground shadow-lg">Notifications are blocked in your browser settings.</div> : <button type="button" onClick={requestPush} className="flex min-h-11 items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground shadow-lg transition hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" aria-label="Enable push notifications"><Bell size={17} aria-hidden="true" /> Enable notifications</button>}
     </div>}
   </>
 }

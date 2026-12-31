@@ -73,9 +73,7 @@ export default function NotificationCenter() {
   const [courseId, setCourseId] = useState('')
   const [query, setQuery] = useState('')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
-  const [subscriptionDrafts, setSubscriptionDrafts] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
-  const [savingMapping, setSavingMapping] = useState<string | null>(null)
   const [activeCampaignId, setActiveCampaignId] = useState('')
   const [pollStartedAt, setPollStartedAt] = useState(0)
   const [result, setResult] = useState<ResultMessage | null>(null)
@@ -104,10 +102,6 @@ export default function NotificationCenter() {
   useEffect(() => {
     if (data && !smsConfigured && (channel === 'SMS' || channel === 'BOTH')) setChannel('PUSH')
   }, [data, smsConfigured, channel])
-
-  useEffect(() => {
-    setSubscriptionDrafts(Object.fromEntries(students.map((student) => [student._id, student.pushSubscriptionId || ''])))
-  }, [students])
 
   useEffect(() => {
     if (!campaignData?.campaign) return
@@ -154,45 +148,6 @@ export default function NotificationCenter() {
     setSelectedIds(allStudentsSelected ? [] : students.map((student) => student._id))
   }
 
-  async function saveSubscription(student: Student) {
-    const subscriptionId = subscriptionDrafts[student._id]?.trim()
-    if (!subscriptionId) return setResult({ tone: 'error', text: 'Enter the student’s OneSignal subscription ID before linking it.' })
-    setSavingMapping(student._id)
-    setResult(null)
-    try {
-      const response = await fetch('/api/notifications/subscriptions', {
-        method: 'PUT', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ studentId: student._id, subscriptionId }),
-      })
-      const responseData = await response.json()
-      if (!response.ok) throw new Error(responseData.error || 'The subscription could not be linked.')
-      setResult({ tone: 'success', text: `OneSignal subscription linked to ${student.fullName}.` })
-      await refreshCourse()
-      await refreshDashboard()
-    } catch (cause) {
-      setResult({ tone: 'error', text: cause instanceof Error ? cause.message : 'The subscription could not be linked.' })
-    } finally {
-      setSavingMapping(null)
-    }
-  }
-
-  async function unlinkSubscription(student: Student) {
-    setSavingMapping(student._id)
-    setResult(null)
-    try {
-      const response = await fetch(`/api/notifications/subscriptions?studentId=${encodeURIComponent(student._id)}`, { method: 'DELETE' })
-      const responseData = await response.json()
-      if (!response.ok) throw new Error(responseData.error || 'The subscription could not be unlinked.')
-      setResult({ tone: 'success', text: `OneSignal subscription unlinked from ${student.fullName}.` })
-      await refreshCourse()
-      await refreshDashboard()
-    } catch (cause) {
-      setResult({ tone: 'error', text: cause instanceof Error ? cause.message : 'The subscription could not be unlinked.' })
-    } finally {
-      setSavingMapping(null)
-    }
-  }
-
   async function submit() {
     if (!courseId) return setResult({ tone: 'error', text: 'Select a course first.' })
     if (!selectedIds.length) return setResult({ tone: 'error', text: 'Select at least one student registered in this course.' })
@@ -200,7 +155,7 @@ export default function NotificationCenter() {
     if (!title.trim()) return setResult({ tone: 'error', text: 'Enter an announcement title.' })
     if (!message.trim()) return setResult({ tone: 'error', text: 'Write an announcement before sending.' })
     if (needsSms && !configured) return setResult({ tone: 'error', text: smsConfigMessage })
-    if (needsPush && pushGuardActive) return setResult({ tone: 'error', text: 'Push is disabled while the broadcast test guard is active. Add lecturer authentication before removing the guard.' })
+    if (needsPush && pushGuardActive) return setResult({ tone: 'error', text: 'Push is disabled while the broadcast test guard is active. Ask an administrator to remove it when you are ready to send push.' })
     if (pushGuardActive && !smsTestMode && selectedIds.length !== 1) return setResult({ tone: 'error', text: 'Live test-only mode allows one SMS recipient at a time.' })
     if (needsPush && !pushConfigured) return setResult({ tone: 'error', text: pushConfigMessage })
 
@@ -245,7 +200,7 @@ export default function NotificationCenter() {
       <div className="mb-6"><p className="text-[11px] font-bold uppercase tracking-[.17em] text-[#5046e5]">Broadcast center</p><h2 className="mt-2 text-2xl font-bold">Send Notification to Students</h2><p className="mt-1 text-sm text-[#858698]">Choose a course and send an announcement by SMS, push, or both.</p></div>
       {pushConfigured === false && needsPush && <div role="status" className="mb-4 rounded-xl border border-[#f0dfae] bg-[#fff9e8] p-4 text-sm text-[#765d1a]"><b>OneSignal is not configured.</b><span className="mt-1 block text-xs">{pushConfigMessage}</span></div>}
       {smsConfigured && smsTestMode && <div role="status" className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900"><b>SMS test mode is on.</b><span className="mt-1 block text-xs">Requests use SMSHub&apos;s validation endpoint; no carrier SMS is sent and no credits are charged.</span></div>}
-      {pushGuardActive && <div role="status" className="mb-4 rounded-xl border border-violet-200 bg-violet-50 p-4 text-sm text-violet-900"><b>Live broadcast guard is on.</b><span className="mt-1 block text-xs">Live mode is restricted to one SMS sent to TEST_PHONE_NUMBER; push is disabled. Keep this guard on until lecturer authentication is added.</span></div>}
+      {pushGuardActive && <div role="status" className="mb-4 rounded-xl border border-violet-200 bg-violet-50 p-4 text-sm text-violet-900"><b>Live broadcast guard is on.</b><span className="mt-1 block text-xs">Live mode is restricted to one SMS sent to TEST_PHONE_NUMBER; push is disabled. Keep this guard on while testing SMS delivery.</span></div>}
       {loadError && <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{loadError instanceof Error ? loadError.message : 'Could not load notification data.'}</div>}
 
       <label className="mb-4 block text-xs font-bold">Course<select value={courseId} onChange={(event) => { setCourseId(event.target.value); setSelectedIds([]); setQuery(''); setResult(null) }} className="mt-2 h-11 w-full rounded-xl border border-[#e0e1ea] bg-white px-3 text-sm font-normal outline-none focus:border-[#5046e5]"><option value="">Select a course</option>{(data?.courses || []).map((course) => <option value={course._id} key={course._id}>{course.code} · {course.name} — {course.lecturerName}</option>)}</select></label>
@@ -258,7 +213,7 @@ export default function NotificationCenter() {
         </div>
         <div className="max-h-[420px] overflow-auto">
           {!courseId ? <div role="status" className="p-8 text-center text-sm text-[#858698]">Select a course to view its registered students.</div> : courseError ? <div role="alert" className="p-8 text-center text-sm text-red-700">{courseError.message}</div> : !courseData ? <div role="status" className="p-8 text-center text-sm text-[#858698]">Loading enrolled students…</div> : visibleStudents.length === 0 ? <div className="p-8 text-center text-sm text-[#858698]">No students are registered in this course.</div> : <div className="divide-y divide-[#f0f1f5]">{visibleStudents.map((student) => <article key={student._id} className="p-3 sm:p-4">
-            <div className="flex items-start gap-3"><input aria-label={`Select ${student.fullName}`} type="checkbox" checked={selectedIds.includes(student._id)} onChange={() => toggleStudent(student._id)} className="mt-1 size-4 shrink-0 accent-[#5046e5]" /><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-[#25283b]">{student.fullName}</p><p className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-[#777b8c]"><span>UGR: {student.ugr}</span>{student.department && <span>{student.department}</span>}</p><div className="mt-2 flex flex-wrap items-center gap-2"><label className="sr-only" htmlFor={`push-id-${student._id}`}>OneSignal subscription ID for {student.fullName}</label><input id={`push-id-${student._id}`} value={subscriptionDrafts[student._id] ?? ''} onChange={(event) => { setSubscriptionDrafts((current) => ({ ...current, [student._id]: event.target.value })); if (result?.text === 'Enter the student’s OneSignal subscription ID before linking it.') setResult(null) }} placeholder="OneSignal subscription ID (optional)" className="h-8 min-w-0 flex-1 rounded-md border border-[#e4e5ed] px-2 text-[11px] outline-none focus:border-[#5046e5] sm:min-w-72" /><button type="button" onClick={() => saveSubscription(student)} disabled={savingMapping === student._id} className="h-8 rounded-md border border-[#e4e5ed] px-2.5 text-[11px] font-semibold text-[#5046e5] hover:bg-[#f7f6ff] disabled:opacity-50">{savingMapping === student._id ? 'Saving…' : 'Link push ID'}</button>{student.pushSubscriptionId && <button type="button" onClick={() => unlinkSubscription(student)} disabled={savingMapping === student._id} className="h-8 rounded-md px-2 text-[11px] text-[#777b8c] hover:bg-slate-50">Unlink</button>}</div></div></div>
+            <div className="flex items-start gap-3"><input aria-label={`Select ${student.fullName}`} type="checkbox" checked={selectedIds.includes(student._id)} onChange={() => toggleStudent(student._id)} className="mt-1 size-4 shrink-0 accent-[#5046e5]" /><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-[#25283b]">{student.fullName}</p><p className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-[#777b8c]"><span>UGR: {student.ugr}</span>{student.department && <span>{student.department}</span>}</p><p className="mt-2 text-[11px] font-semibold text-[#777b8c]">{student.pushSubscriptionId ? 'Push subscription linked' : 'No push subscription yet — students link it themselves by enabling notifications.'}</p></div></div>
           </article>)}</div>}
         </div>
         <p className="border-t border-[#e8e9f1] bg-slate-50 px-4 py-2 text-[10px] leading-relaxed text-[#777b8c]">Phone numbers are read from Supabase only when sending and are not included in this course roster response. Push IDs are optional for SMS.</p>

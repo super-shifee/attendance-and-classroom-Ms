@@ -45,56 +45,53 @@ export async function createQr(session: any) {
   return token
 }
 
+// Lecturer identity is always derived from the signed-in lecturer, never the body.
 export const createSessionSchema = z.object({
   courseId: sessionIdSchema,
-  lecturerId: sessionIdSchema,
   classroomId: sessionIdSchema,
   durationMinutes: z.number().int().min(1).max(240),
   gracePeriodMinutes: z.number().int().min(0).max(60).default(10),
 })
-export const submitSchema = z.object({ token: z.string().min(20), fullName: z.string().trim().min(2).max(120), ugr: z.string().trim().min(3).max(40), deviceInfo: z.string().max(300).optional() })
+// Student identity is always derived from the signed-in student, never the body.
+export const submitSchema = z.object({ token: z.string().min(20), deviceInfo: z.string().max(300).optional() })
 
 const normalizeName = (value: string) => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
-const normalizeUgr = (value: string) => value.trim().toLocaleUpperCase().replace(/[\s\/_-]+/g, '')
+const normalizeUgr = (value: string) => value.trim().toLocaleUpperCase().replace(/[\s/_-]+/g, '')
 
 export { normalizeName, normalizeUgr }
 
-export async function submitAttendance(input: z.infer<typeof submitSchema>, request: Request) {
+export type SignedInStudent = { id: string }
+
+export async function submitAttendance(input: z.infer<typeof submitSchema>, request: Request, signedIn: SignedInStudent) {
   const sql = getSql()
   const debug = (stage: string, details: Record<string, unknown> = {}) => console.info('[attendance] validation', { stage, database: 'configured', table: 'students', ...details })
-  debug('request received', { ugr: normalizeUgr(input.ugr), nameLength: input.fullName.trim().length })
+  debug('request received', { studentId: signedIn.id })
   const [qr] = await sql`select id, session_id, course_id, lecturer_id, classroom_id, expires_at from public.qr_tokens where token_hash = ${hashToken(input.token)} and revoked_at is null limit 1`
   if (!qr) { debug('qr not found'); return error('Invalid QR token', 401) }
   const now = new Date()
-  if (isExpired(qr.expires_at, now)) { debug('qr expired', { reason: 'QR_EXPIRED', sessionId: String(qr.session_id), expiresAt: qr.expires_at, now: now.toISOString() }); return error('This attendance QR code has expired. Please scan the latest QR code.', 410) }
+  if (isExpired(qr.expires_at, now)) { debug('qr expired', { reason: 'QR_EXPIRED', sessionId: String(qr.session_id) }); return error('This attendance QR code has expired. Please scan the latest QR code.', 410) }
   const [sessionRow] = await sql`select * from public.attendance_sessions where id = ${qr.session_id} limit 1`
   if (!sessionRow) { debug('session unavailable', { reason: 'SESSION_MISSING', sessionId: String(qr.session_id) }); return error('This attendance session no longer exists.', 404) }
   const session = mapSession(sessionRow)
   const availability = getSessionAvailability(session, now)
-  debug('session inspected', { sessionId: String(session._id), sessionStatus: session.status, availability, qrSessionId: String(qr.session_id), startsAt: String(session.startsAt), endsAt: String(session.endsAt), expiresAt: String(session.expiresAt), now: now.toISOString() })
+  debug('session inspected', { sessionId: String(session._id), sessionStatus: session.status, availability })
   if (availability === 'INACTIVE') return error('This attendance session is inactive.', 409)
   if (availability === 'NOT_STARTED') return error('This attendance session has not started yet.', 409)
   if (availability === 'MISSING_DATE') return error('This attendance session has invalid timing data.', 503)
   if (availability === 'EXPIRED') return error('This attendance QR code has expired. Please scan the latest QR code.', 410)
   if (String(qr.course_id) !== String(session.courseId) || String(qr.lecturer_id) !== String(session.lecturerId) || String(qr.classroom_id) !== String(session.classroomId)) return error('This QR code does not belong to the attendance session.', 409)
-  const normalizedInputUgr = normalizeUgr(input.ugr)
-  const [studentRows, [course], [lecturer], [classroom]] = await Promise.all([
-    sql`select id, full_name, ugr from public.students`,
+
+  const [[student], [course], [lecturer], [classroom]] = await Promise.all([
+    sql`select id, full_name, ugr from public.students where id = ${signedIn.id} limit 1`,
     sql`select id, code, name from public.courses where id = ${session.courseId} limit 1`,
     sql`select id, full_name from public.lecturers where id = ${session.lecturerId} limit 1`,
     sql`select id, name, campus from public.classrooms where id = ${session.classroomId} limit 1`,
   ])
-  const matchingStudents = studentRows.filter((candidate: any) => normalizeUgr(String(candidate.ugr)) === normalizedInputUgr)
-  debug('student lookup', { matchingCount: matchingStudents.length, courseFound: Boolean(course), sessionCourseId: String(session.courseId), tokenCourseMatchesSession: String(qr.course_id) === String(session.courseId) })
-  if (matchingStudents.length > 1) { debug('duplicate registration number'); return error('Multiple student records use this registration number. Contact an administrator.', 409) }
-  const student = matchingStudents[0]
-  if (!student) { debug('student not found', { ugrLength: normalizedInputUgr.length }); return error('No student was found with that registration number. Use your official UGR or contact the administrator.', 404) }
-  if (normalizeName(String(student.full_name)) !== normalizeName(input.fullName)) { debug('name mismatch', { studentId: String(student.id) }); return error('The name does not match the registration number.', 403) }
+  if (!student) { debug('signed-in account has no student record'); return error('No student record is linked to this account. Contact your administrator.', 403) }
   if (!course || !lecturer || !classroom) { debug('related record missing', { course: Boolean(course), lecturer: Boolean(lecturer), classroom: Boolean(classroom) }); return error('Attendance session data is incomplete.', 503) }
   const [enrollment] = await sql`select 1 as enrolled from public.course_enrollments where course_id = ${course.id} and student_id = ${student.id} limit 1`
-  const enrolled = Boolean(enrollment)
-  debug('enrollment check', { studentId: String(student.id), courseId: String(course.id), enrolled })
-  if (!enrolled) return error('Student is not enrolled in this course', 403)
+  debug('enrollment check', { studentId: String(student.id), courseId: String(course.id), enrolled: Boolean(enrollment) })
+  if (!enrollment) return error('You are not enrolled in this course.', 403)
   const startsAt = new Date(String(session.startsAt))
   const status = now > new Date(startsAt.getTime() + session.gracePeriodMinutes * 60000) ? 'LATE' : 'PRESENT'
   try {
@@ -104,7 +101,7 @@ export async function submitAttendance(input: z.infer<typeof submitSchema>, requ
       returning *`
     return json({ record: mapAttendanceRecord(record) }, 201)
   } catch (cause) {
-    if (isUniqueViolation(cause)) return error('Attendance has already been recorded for this student in this session.', 409)
+    if (isUniqueViolation(cause)) return error('Attendance has already been recorded for you in this session.', 409)
     throw cause
   }
 }

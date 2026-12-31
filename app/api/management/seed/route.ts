@@ -13,6 +13,8 @@ export async function POST(request: Request) {
   if (request.headers.get('x-seed-token') !== configuredToken) return error('Unauthorized seed request.', 401)
   const sql = getSql()
   try { await sql`select 1` } catch { return error('The database is unavailable.', 503) }
+  const [defaultDepartment] = await sql`select id from public.departments where code = 'CS' limit 1`
+  const departmentId = defaultDepartment?.id ?? null
   let input: SeedInput
   try { input = await request.json() } catch { return error('Request body must be valid JSON.') }
   const summary = { inserted: 0, existing: 0, failed: 0, errors: [] as string[] }
@@ -24,8 +26,8 @@ export async function POST(request: Request) {
       if (existing) { summary.existing++; continue }
       const email = `${staffId.toLowerCase()}@attendly.local`
       await sql.begin(async (tx) => {
-        const [user] = await tx`insert into public.users (name, email, role) values (${fullName}, ${email}, 'LECTURER') returning id`
-        await tx`insert into public.lecturers (user_id, full_name, staff_id, campus) values (${user.id}, ${fullName}, ${staffId}, ${campus})`
+        const [user] = await tx`insert into public.users (name, email, role, department_id) values (${fullName}, ${email}, 'LECTURER', ${departmentId}) returning id`
+        await tx`insert into public.lecturers (user_id, full_name, staff_id, campus, department_id) values (${user.id}, ${fullName}, ${staffId}, ${campus}, ${departmentId})`
       })
       summary.inserted++
     } catch { summary.failed++; summary.errors.push(`Could not seed lecturer ${staffId}.`) }
@@ -38,7 +40,7 @@ export async function POST(request: Request) {
       if (existing) { summary.existing++; continue }
       const [lecturer] = await sql`select id from public.lecturers where staff_id = ${lecturerStaffId} limit 1`
       if (!lecturer) throw new Error(`Lecturer ${lecturerStaffId} not found`)
-      await sql`insert into public.courses (code, name, lecturer_id) values (${code}, ${name}, ${lecturer.id})`
+      await sql`insert into public.courses (code, name, lecturer_id, department_id) values (${code}, ${name}, ${lecturer.id}, ${departmentId})`
       summary.inserted++
     } catch (cause) { summary.failed++; summary.errors.push(cause instanceof Error ? cause.message : `Could not seed course ${code}.`) }
   }
@@ -48,7 +50,7 @@ export async function POST(request: Request) {
     try {
       const [existing] = await sql`select id from public.classrooms where name = ${name} and campus = ${campus} limit 1`
       if (existing) { summary.existing++; continue }
-      await sql`insert into public.classrooms (name, campus, latitude, longitude, radius_meters) values (${name}, ${campus}, ${latitude}, ${longitude}, ${radiusMeters})`
+      await sql`insert into public.classrooms (name, campus, latitude, longitude, radius_meters, department_id) values (${name}, ${campus}, ${latitude}, ${longitude}, ${radiusMeters}, ${departmentId})`
       summary.inserted++
     } catch { summary.failed++; summary.errors.push(`Could not seed classroom ${name}.`) }
   }
