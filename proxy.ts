@@ -10,7 +10,11 @@ export function proxy(request: NextRequest) {
   if (PUBLIC_PATHS.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
     return NextResponse.next()
   }
-  if (request.cookies.has('attendly_session')) return NextResponse.next()
+  if (request.cookies.has('attendly_session')) {
+    const requestHeaders = new Headers(request.headers)
+    requestHeaders.set('x-pathname', `${pathname}${search}`)
+    return NextResponse.next({ request: { headers: requestHeaders } })
+  }
 
   const loginUrl = request.nextUrl.clone()
   loginUrl.pathname = '/login'

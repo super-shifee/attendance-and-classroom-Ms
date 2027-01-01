@@ -2,6 +2,9 @@
 
 import { useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
+import { safeNextPath } from '@/lib/auth/next-path'
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export default function LoginForm({ nextPath }: { nextPath?: string }) {
   const [email, setEmail] = useState('')
@@ -12,6 +15,10 @@ export default function LoginForm({ nextPath }: { nextPath?: string }) {
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
+    if (!EMAIL_PATTERN.test(email.trim())) {
+      setError('Enter a valid email address.')
+      return
+    }
     setBusy(true)
     try {
       const response = await fetch('/api/auth/login', {
@@ -21,7 +28,7 @@ export default function LoginForm({ nextPath }: { nextPath?: string }) {
       })
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data.error || 'Sign in failed. Try again.')
-      const destination = nextPath && nextPath.startsWith('/') && !nextPath.startsWith('//') ? nextPath : data.redirect || '/'
+      const destination = safeNextPath(nextPath) ?? data.redirect ?? '/'
       window.location.assign(destination)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Sign in failed. Try again.')
