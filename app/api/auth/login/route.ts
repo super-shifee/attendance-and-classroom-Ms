@@ -23,7 +23,13 @@ export async function POST(request: Request) {
   let body: unknown
   try { body = await request.json() } catch { return NextResponse.json({ error: 'Invalid request.' }, { status: 400 }) }
   const parsed = schema.safeParse(body)
-  if (!parsed.success) return NextResponse.json({ error: 'Enter your email and password.' }, { status: 400 })
+  if (!parsed.success) {
+    const emailInvalid = parsed.error.issues.some((issue) => issue.path[0] === 'email')
+    return NextResponse.json(
+      { error: emailInvalid ? 'Enter a valid email address.' : 'Enter your email and password.' },
+      { status: 400 },
+    )
+  }
 
   const email = parsed.data.email.toLowerCase()
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || request.headers.get('x-real-ip')?.trim() || 'unknown'

@@ -1,6 +1,8 @@
+import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { NextResponse } from 'next/server'
 import { getActor, roleHome, type Actor, type Role } from './actor'
+import { loginRedirectPath } from './next-path'
 
 export function unauthorized(message = 'Sign in is required.') {
   return NextResponse.json({ error: message }, { status: 401 })
@@ -31,7 +33,10 @@ export async function requireAnyApiActor(): Promise<Actor | NextResponse> {
 /** Layout guard: redirects to /login or to the actor's own home when the role is not allowed. */
 export async function requirePageActor(roles: Role[]): Promise<Actor> {
   const actor = await getActor()
-  if (!actor) redirect('/login')
+  if (!actor) {
+    const requestHeaders = await headers()
+    redirect(loginRedirectPath(requestHeaders.get('x-pathname')))
+  }
   if (!roles.includes(actor.user.role)) redirect(roleHome(actor.user.role))
   return actor
 }

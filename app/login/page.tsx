@@ -3,6 +3,7 @@ import { ShieldCheck } from 'lucide-react'
 import { getActor, roleHome } from '@/lib/auth/actor'
 import { adminExists } from '@/lib/auth/bootstrap'
 import LoginForm from '@/components/auth/login-form'
+import { safeNextPath } from '@/lib/auth/next-path'
 import BrandPanel from '@/components/auth/brand-panel'
 
 export const metadata = { title: 'Sign in' }
@@ -14,7 +15,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   if (!(await adminExists())) redirect('/setup')
   const params = await searchParams
   const nextValue = Array.isArray(params.next) ? params.next[0] : params.next
-  const nextPath = nextValue && nextValue.startsWith('/') && !nextValue.startsWith('//') ? nextValue : undefined
+  const nextPath = safeNextPath(nextValue)
 
   return (
     <main className="grid min-h-screen bg-background lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
